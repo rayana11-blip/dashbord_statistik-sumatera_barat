@@ -1,15 +1,26 @@
 # ============================================================
-# DASHBOARD STATISTIK SUMATERA BARAT
-# BRIGHT BLUE & WHITE EDITION | STREAMLIT
-# Berdasarkan notebook dash_skp.ipynb
+# DASHBOARD STATISTIK DAN KEBIJAKAN PUBLIK SUMATERA BARAT
+# Streamlit | Dashboard indikator, peta, profil wilayah, Spearman
 # ============================================================
 
 import os
+import re
 import html
+import unicodedata
+import warnings
+import requests
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 import streamlit as st
+import plotly.express as px
+import plotly.graph_objects as go
+import folium
+from streamlit_folium import st_folium
+from scipy.stats import spearmanr
+from scipy.interpolate import PchipInterpolator
+from sklearn.isotonic import IsotonicRegression
+
+warnings.filterwarnings("ignore")
 
 st.set_page_config(
     page_title="Dashboard Statistik Sumatera Barat",
@@ -20,384 +31,439 @@ st.set_page_config(
 FILE_EXCEL = "Excel Stat kebijakan publik new.xlsx"
 TAHUN = [2021, 2022, 2023, 2024, 2025]
 
-# ============================================================
-# 1. MEMBACA DAN MEMBERSIHKAN DATA EXCEL
-# ============================================================
-
-@st.cache_data
-def muat_data(file_excel):
-    raw = pd.read_excel(
-        file_excel,
-        sheet_name="Dataset Provinsi SumBar Kab-Kot",
-        header=None
-    )
-
-    # Data dimulai dari baris indeks 4, sesuai notebook Colab
-    df = raw.iloc[4:, :9].copy()
-    df.columns = [
-        "Nomor", "Kelompok", "Indikator", "Wilayah",
-        2021, 2022, 2023, 2024, 2025
-    ]
-
-    df["Kelompok"] = df["Kelompok"].ffill()
-    df["Indikator"] = df["Indikator"].ffill()
-
-    for kolom in ["Kelompok", "Indikator", "Wilayah"]:
-        df[kolom] = (
-            df[kolom].astype(str)
-            .str.replace(r"\s+", " ", regex=True)
-            .str.strip()
-        )
-
-    for tahun in TAHUN:
-        df[tahun] = pd.to_numeric(
-            df[tahun].astype(str).str.replace(",", ".", regex=False),
-            errors="coerce"
-        )
-
-    df = df[
-        df["Wilayah"].notna()
-        & (df["Wilayah"] != "nan")
-        & (df["Wilayah"] != "")
-    ].copy()
-
-    df = df.dropna(subset=TAHUN, how="all")
-
-    nama_indikator = {
-        "Indeks Pembangunan Manusia": "Indeks Pembangunan Manusia",
-        "Umur Harapan Hidup (Tahun)": "Umur Harapan Hidup",
-        "Harapan Lama Sekolah (Tahun)": "Harapan Lama Sekolah",
-        "Rata-rata Lama Sekolah (Tahun)": "Rata-rata Lama Sekolah",
-        "Pengeluaran Riil per Kapita yang Disesuaikan (Ribu Rupiah/Orang/Tahun)": "Pengeluaran Riil per Kapita yang Disesuaikan",
-        "Persentase Penduduk Miskin (Persen)": "Persentase Penduduk Miskin",
-        "Jumlah Penduduk Miskin (Ribu Jiwa)": "Jumlah Penduduk Miskin",
-        "Garis Kemiskinan (rupiah/kapita/bulan)": "Garis Kemiskinan",
-        "Indeks Kedalaman Kemiskinan (P1)": "Indeks Kedalaman Kemiskinan",
-        "Indeks Keparahan Kemiskinan (P2)": "Indeks Keparahan Kemiskinan",
-        "Laju Pertumbuhan PDRB Atas Dasar Harga Konstan (Persen)": "Laju Pertumbuhan PDRB Atas Dasar Harga Konstan",
-        "PDRB per Kapita Atas Dasar Harga Berlaku (Ribu Rupiah": "PDRB per Kapita Atas Dasar Harga Berlaku",
-        "Tingkat Pengangguran Terbuka (Persen)": "Tingkat Pengangguran Terbuka",
-        "Tingkat Partisipasi Angkatan Kerja (Persen)": "Tingkat Partisipasi Angkatan Kerja"
-    }
-
-    nama_map = {k.strip().lower(): v for k, v in nama_indikator.items()}
-    df["Nama Indikator"] = df["Indikator"].apply(
-        lambda x: nama_map.get(x.strip().lower(), x)
-    )
-
-    data = df.melt(
-        id_vars=["Kelompok", "Indikator", "Nama Indikator", "Wilayah"],
-        value_vars=TAHUN,
-        var_name="Tahun",
-        value_name="Nilai"
-    )
-    data["Tahun"] = data["Tahun"].astype(int)
-    data = data.dropna(subset=["Nilai"]).copy()
-    return data
-
-if not os.path.exists(FILE_EXCEL):
-    st.error(
-        f"File Excel tidak ditemukan: {FILE_EXCEL}. "
-        "Pastikan file Excel diunggah ke repository GitHub yang sama dengan app.py."
-    )
-    st.stop()
-
-try:
-    data_dashboard = muat_data(FILE_EXCEL)
-except Exception as e:
-    st.error(f"Data Excel gagal dibaca. Detail kesalahan: {e}")
-    st.stop()
-
-DAFTAR_INDIKATOR = sorted(data_dashboard["Nama Indikator"].unique().tolist())
-DAFTAR_WILAYAH = sorted(data_dashboard["Wilayah"].unique().tolist())
-JUMLAH_WILAYAH = len(DAFTAR_WILAYAH)
-
-if not DAFTAR_INDIKATOR:
-    st.error("Tidak ada indikator yang berhasil dibaca.")
-    st.stop()
-
-# ============================================================
-# 2. TEMA BRIGHT BLUE & WHITE
-# ============================================================
+INDIKATOR = {
+    "IPM": {"sheet":"IPM","nama":"Indeks Pembangunan Manusia (IPM)","kelompok":"Pembangunan Manusia","satuan":"Indeks"},
+    "UHH": {"sheet":"UHH","nama":"Umur Harapan Hidup (UHH)","kelompok":"Pembangunan Manusia","satuan":"Tahun"},
+    "HLS": {"sheet":"HLS","nama":"Harapan Lama Sekolah (HLS)","kelompok":"Pembangunan Manusia","satuan":"Tahun"},
+    "RLS": {"sheet":"RLS","nama":"Rata-rata Lama Sekolah (RLS)","kelompok":"Pembangunan Manusia","satuan":"Tahun"},
+    "PRP": {"sheet":"PRP","nama":"Pengeluaran Riil per Kapita yang Disesuaikan","kelompok":"Pembangunan Manusia","satuan":"Ribu rupiah/orang/tahun"},
+    "PK": {"sheet":"PK","nama":"Persentase Penduduk Miskin","kelompok":"Kemiskinan dan Daya Beli","satuan":"Persen (%)"},
+    "JK": {"sheet":"JK","nama":"Jumlah Penduduk Miskin","kelompok":"Kemiskinan dan Daya Beli","satuan":"Ribu jiwa"},
+    "GK": {"sheet":"GK","nama":"Garis Kemiskinan","kelompok":"Kemiskinan dan Daya Beli","satuan":"Rupiah/kapita/bulan"},
+    "P1": {"sheet":"P1","nama":"Indeks Kedalaman Kemiskinan (P1)","kelompok":"Kemiskinan dan Daya Beli","satuan":"Indeks"},
+    "P2": {"sheet":"P2","nama":"Indeks Keparahan Kemiskinan (P2)","kelompok":"Kemiskinan dan Daya Beli","satuan":"Indeks"},
+    "ADHK": {"sheet":"ADHK","nama":"Laju Pertumbuhan PDRB per Kapita ADHK 2010","kelompok":"Ekonomi dan Ketenagakerjaan","satuan":"Persen (%)"},
+    "PDRB": {"sheet":"PDRB","nama":"PDRB per Kapita ADHB","kelompok":"Ekonomi dan Ketenagakerjaan","satuan":"Ribu rupiah/kapita/tahun"},
+    "TPT": {"sheet":"TPT","nama":"Tingkat Pengangguran Terbuka (TPT)","kelompok":"Ekonomi dan Ketenagakerjaan","satuan":"Persen (%)"},
+    "TPAK": {"sheet":"TPAK","nama":"Tingkat Partisipasi Angkatan Kerja (TPAK)","kelompok":"Ekonomi dan Ketenagakerjaan","satuan":"Persen (%)"},
+}
 
 C = {
-    "background": "#EAF4FF",
-    "panel": "#FFFFFF",
-    "panel2": "#DCEEFF",
-    "primary": "#1976D2",
-    "secondary": "#42A5F5",
-    "light": "#90CAF9",
-    "navy": "#164B78",
-    "teal": "#159DAD",
-    "amber": "#E8A83E",
-    "red": "#E16F78",
-    "text": "#24445E",
-    "muted": "#58738E",
-    "grid": "#D0E3F4"
+    "navy":"#164B78","blue":"#1976D2","sky":"#42A5F5",
+    "pale":"#DCEEFF","bg":"#EAF4FF","text":"#24445E",
+    "muted":"#58738E","low":"#42A5F5","mid":"#E8A83E",
+    "high":"#164B78","teal":"#159DAD","red":"#E16F78"
 }
+CAT_COLORS = {"Rendah":C["low"],"Sedang":C["mid"],"Tinggi":C["high"],"Tidak tersedia":"#AAB7C4"}
 
 st.markdown(f"""
 <style>
-.stApp {{ background-color: {C['background']}; }}
-.block-container {{ padding-top: 2rem; padding-bottom: 2rem; max-width: 1450px; }}
-h1, h2, h3, p, label {{ color: {C['navy']}; }}
+.stApp {{background:{C['bg']};}}
+.block-container {{max-width:1500px;padding-top:1.3rem;padding-bottom:2rem;}}
+h1,h2,h3,p,label {{color:{C['navy']};}}
 div[data-testid="stMetric"] {{
-    background: #FFFFFF; border: 1px solid #CFE3F5;
-    border-left: 5px solid {C['primary']}; border-radius: 12px;
-    padding: 14px 16px; box-shadow: 0 3px 10px #164B7810;
+ background:#fff;border:1px solid #CFE3F5;border-left:5px solid {C['blue']};
+ border-radius:12px;padding:13px 15px;
 }}
-div[data-testid="stMetricLabel"] {{ color: {C['muted']}; }}
-div[data-testid="stMetricValue"] {{ color: {C['navy']}; }}
-section[data-testid="stSidebar"] {{ background: #FFFFFF; }}
-div[data-testid="stDataFrame"] {{ background: #FFFFFF; }}
+section[data-testid="stSidebar"] {{background:#fff;}}
 </style>
 """, unsafe_allow_html=True)
 
-def format_angka(nilai):
-    if pd.isna(nilai):
-        return "-"
-    return f"{nilai:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+def fmt(x, d=2):
+    if x is None or pd.isna(x): return "—"
+    return f"{float(x):,.{d}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
-def bagian(judul, keterangan=""):
+def section(title, subtitle=""):
     st.markdown(
-        f"""<div style="background:{C['panel2']};border-left:5px solid {C['primary']};
-        border-radius:8px;padding:13px 16px;margin:18px 0 12px 0;">
-        <div style="font-size:17px;font-weight:700;color:{C['navy']};">{html.escape(judul)}</div>
-        <div style="font-size:12px;color:{C['muted']};margin-top:5px;">{html.escape(keterangan)}</div>
-        </div>""",
-        unsafe_allow_html=True
+        f"""<div style="background:{C['pale']};border-left:5px solid {C['blue']};
+        border-radius:10px;padding:12px 16px;margin:18px 0 12px;">
+        <div style="font-size:18px;font-weight:750;color:{C['navy']}">{html.escape(title)}</div>
+        <div style="font-size:12px;color:{C['muted']};margin-top:4px">{html.escape(subtitle)}</div>
+        </div>""", unsafe_allow_html=True
     )
 
-# ============================================================
-# 3. HEADER DAN FILTER
-# ============================================================
+def normalize_name(s):
+    s = unicodedata.normalize("NFKD", str(s)).encode("ascii","ignore").decode().lower()
+    s = re.sub(r"[^a-z0-9]+"," ",s).strip()
+    s = re.sub(r"^(kabupaten|kab)\s+","",s)
+    s = re.sub(r"^kota\s+","",s)
+    return s
 
-st.markdown(
-    f"""<div style="background:linear-gradient(120deg,#164B78,#1976D2,#42A5F5);
-    border-radius:15px;padding:25px;margin-bottom:16px;color:white;
-    box-shadow:0 4px 12px #1976D225;">
-    <div style="font-size:12px;letter-spacing:2px;font-weight:bold;color:#D5EEFF;">
-    POLICY STATISTICS DASHBOARD</div>
-    <div style="font-size:29px;font-weight:bold;margin-top:9px;color:#FFFFFF;">
-    SUMATERA BARAT</div>
-    <div style="font-size:16px;margin-top:8px;color:#FFFFFF;">
-    Analisis Ketimpangan dan Prioritas Pembangunan Wilayah</div>
-    <div style="font-size:12px;margin-top:10px;color:#E2F2FF;">
-    Analisis Kabupaten/Kota | Periode 2021–2025</div></div>""",
-    unsafe_allow_html=True
-)
+def read_interval(path, sheet):
+    try:
+        raw = pd.read_excel(path, sheet_name=sheet, header=2)
+        # Dalam workbook, kolom ke-34 memuat label interval dan ke-35 batas angka.
+        label_col, value_col = raw.columns[33], raw.columns[34]
+        result = {}
+        for _, row in raw.iterrows():
+            label = str(row[label_col]).strip()
+            value = row[value_col]
+            m = re.search(r"Interval\s+(Rendah|Sedang|Tinggi)", label, re.I)
+            if m and isinstance(value, str):
+                nums = re.findall(r"-?\d+(?:[.,]\d+)?", value)
+                if len(nums) >= 2:
+                    result[m.group(1).capitalize()] = (
+                        float(nums[0].replace(",",".")),
+                        float(nums[1].replace(",","."))
+                    )
+        if all(k in result for k in ("Rendah","Sedang","Tinggi")):
+            return result
+    except Exception:
+        pass
+    return {}
 
-bagian("FILTER DASHBOARD", "Pilih indikator, tahun pengamatan, jenis grafik, dan jumlah wilayah.")
+@st.cache_data(show_spinner="Membaca workbook dan menyiapkan data...")
+def load_data(path, file_mtime):
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"File tidak ditemukan: {path}")
+    xls = pd.ExcelFile(path)
+    parts, intervals = [], {}
+    for code, meta in INDIKATOR.items():
+        sheet = meta["sheet"]
+        if sheet not in xls.sheet_names: continue
+        raw = pd.read_excel(path, sheet_name=sheet, header=2)
+        if "Kabupaten/Kota" not in raw.columns: continue
+        years = [y for y in TAHUN if y in raw.columns]
+        if not years: continue
+        tmp = raw[["Kabupaten/Kota"] + years].copy()
+        tmp = tmp[tmp["Kabupaten/Kota"].notna()].copy()
+        tmp["Kabupaten/Kota"] = tmp["Kabupaten/Kota"].astype(str).str.strip()
+        tmp = tmp[
+            tmp["Kabupaten/Kota"].ne("")
+            & ~tmp["Kabupaten/Kota"].str.lower().isin(["kabupaten/kota","nan"])
+        ].head(19)
+        tmp = tmp.rename(columns={"Kabupaten/Kota":"Wilayah"})
+        for y in years:
+            tmp[y] = pd.to_numeric(tmp[y].astype(str).str.replace(",",".",regex=False), errors="coerce")
+        long = tmp.melt(id_vars="Wilayah",value_vars=years,var_name="Tahun",value_name="Nilai")
+        long = long.dropna(subset=["Nilai"])
+        long["Tahun"] = long["Tahun"].astype(int)
+        long["Kode"] = code
+        long["Indikator"] = meta["nama"]
+        long["Kelompok"] = meta["kelompok"]
+        long["Satuan"] = meta["satuan"]
+        parts.append(long)
+        intervals[code] = read_interval(path,sheet)
+    if not parts: raise ValueError("Tidak ada data indikator yang berhasil dibaca.")
+    data = pd.concat(parts,ignore_index=True)
+    return data, intervals
 
-f1, f2, f3, f4 = st.columns(4)
-with f1:
-    indikator = st.selectbox("Indikator", DAFTAR_INDIKATOR)
-with f2:
-    tahun = st.selectbox("Tahun", TAHUN, index=4)
-with f3:
-    jenis_grafik = st.selectbox(
-        "Jenis Grafik",
-        ["Grafik Batang", "Histogram", "Boxplot", "Tren 2021–2025"]
-    )
-with f4:
-    opsi_jumlah = {"5 Wilayah": 5, "10 Wilayah": 10, "Seluruh Wilayah": JUMLAH_WILAYAH}
-    label_jumlah = st.selectbox("Jumlah Wilayah", list(opsi_jumlah.keys()), index=2)
-    jumlah = opsi_jumlah[label_jumlah]
-
-# ============================================================
-# 4. MENYIAPKAN DATA SESUAI FILTER
-# ============================================================
-
-df_indikator = data_dashboard[
-    data_dashboard["Nama Indikator"] == indikator
-].copy()
-
-df_tahun = df_indikator[df_indikator["Tahun"] == tahun].copy()
-df_tahun = df_tahun.sort_values("Nilai", ascending=False)
-
-if df_tahun.empty:
-    st.warning("Data tidak tersedia untuk pilihan indikator dan tahun ini.")
+if not os.path.exists(FILE_EXCEL):
+    st.error(f"File **{FILE_EXCEL}** belum ditemukan. Unggah file Excel dengan nama persis sama ke repository GitHub, satu folder dengan app.py.")
     st.stop()
 
-nilai = df_tahun["Nilai"].dropna()
-rata_rata = nilai.mean()
-median = nilai.median()
-standar_deviasi = nilai.std(ddof=0)  # standar deviasi populasi
-nilai_tertinggi = nilai.max()
-nilai_terendah = nilai.min()
-jumlah_wilayah = df_tahun["Wilayah"].nunique()
-wilayah_tertinggi = df_tahun.loc[df_tahun["Nilai"].idxmax(), "Wilayah"]
-wilayah_terendah = df_tahun.loc[df_tahun["Nilai"].idxmin(), "Wilayah"]
-kelompok = df_tahun["Kelompok"].iloc[0]
+try:
+    data, INTERVAL = load_data(FILE_EXCEL, os.path.getmtime(FILE_EXCEL))
+except Exception as e:
+    st.error(f"Workbook gagal dibaca: {e}")
+    st.stop()
+
+def category(value, bounds):
+    if not bounds: return "Tidak tersedia"
+    if value <= bounds["Rendah"][1]: return "Rendah"
+    if value <= bounds["Sedang"][1]: return "Sedang"
+    return "Tinggi"
+
+data["Kategori"] = data.apply(lambda r: category(r["Nilai"],INTERVAL.get(r["Kode"],{})),axis=1)
+CODES = [k for k in INDIKATOR if k in data["Kode"].unique()]
+REGIONS = sorted(data["Wilayah"].unique().tolist())
+
+st.markdown(f"""
+<div style="background:linear-gradient(115deg,{C['navy']},{C['blue']},{C['sky']});
+border-radius:16px;padding:24px 26px;margin-bottom:14px;">
+<div style="font-size:12px;letter-spacing:2px;font-weight:bold;color:#DCEEFF;">DASHBOARD STATISTIK DAN KEBIJAKAN PUBLIK</div>
+<div style="font-size:30px;font-weight:800;color:white;margin-top:7px;">PEMBANGUNAN WILAYAH SUMATERA BARAT</div>
+<div style="font-size:14px;color:white;margin-top:8px;">Analisis indikator kabupaten/kota periode 2021–2025</div>
+</div>""",unsafe_allow_html=True)
+
+with st.sidebar:
+    st.markdown("## Navigasi Dashboard")
+    page = st.radio("Pilih fitur",["Dashboard Indikator","Peta Tematik","Analisis Kabupaten/Kota","Korelasi Spearman"])
+    st.markdown("---")
+    st.caption("Periode data: 2021–2025")
+    st.caption(f"Cakupan: {len(REGIONS)} kabupaten/kota")
+
+# Shared indicator/year controls
+def shared_filters(key=""):
+    a,b=st.columns([3,1])
+    with a:
+        code=st.selectbox("Pilih indikator",CODES,format_func=lambda k:INDIKATOR[k]["nama"],key=f"ind_{key}")
+    with b:
+        year=st.selectbox("Pilih tahun",TAHUN,index=4,key=f"year_{key}")
+    return code,year
 
 # ============================================================
-# 5. KARTU STATISTIK
+# 1. DASHBOARD INDIKATOR
 # ============================================================
+if page=="Dashboard Indikator":
+    section("DASHBOARD INDIKATOR","Ringkasan, klasifikasi interval, grafik, peringkat wilayah, dan statistik deskriptif lengkap.")
+    code,year=shared_filters("dash")
+    chart_type=st.selectbox("Jenis visualisasi",["Grafik Batang","Histogram","Boxplot","Tren 2021–2025"],key="chart_dash")
+    meta=INDIKATOR[code]; unit=meta["satuan"]
+    all_ind=data[data.Kode==code].copy()
+    d=all_ind[all_ind.Tahun==year].sort_values("Nilai",ascending=False).copy()
+    v=d.Nilai.dropna()
+    if v.empty: st.warning("Data tidak tersedia."); st.stop()
+    avg,med,sd=v.mean(),v.median(),v.std(ddof=0)
+    section("RINGKASAN INDIKATOR",f"{meta['nama']} | Tahun {year} | Satuan: {unit}")
+    cols=st.columns(6)
+    for col,(label,val) in zip(cols,[("Rata-rata",fmt(avg)),("Median",fmt(med)),("SD Populasi",fmt(sd)),("Maksimum",fmt(v.max())),("Minimum",fmt(v.min())),("Jumlah wilayah",str(v.count()))]):
+        col.metric(label,val)
+    hi=d.loc[d.Nilai.idxmax(),"Wilayah"]; lo=d.loc[d.Nilai.idxmin(),"Wilayah"]
+    st.info(f"**Kelompok:** {meta['kelompok']}  \n**Nilai tertinggi:** {hi} ({fmt(v.max())} {unit})  \n**Nilai terendah:** {lo} ({fmt(v.min())} {unit})")
 
-bagian("RINGKASAN INDIKATOR", f"{indikator} | Tahun {tahun}")
-kpi = st.columns(6)
-kpi_data = [
-    ("Rata-rata", format_angka(rata_rata)),
-    ("Median", format_angka(median)),
-    ("Standar Deviasi", format_angka(standar_deviasi)),
-    ("Nilai Tertinggi", format_angka(nilai_tertinggi)),
-    ("Nilai Terendah", format_angka(nilai_terendah)),
-    ("Jumlah Wilayah", str(jumlah_wilayah))
-]
-for col, (label, value) in zip(kpi, kpi_data):
-    with col:
-        st.metric(label, value)
+    section("KLASIFIKASI INTERVAL","Batas Rendah, Sedang, dan Tinggi dibaca dari workbook; tidak dibuat ulang oleh aplikasi.")
+    bounds=INTERVAL.get(code,{})
+    if bounds:
+        st.dataframe(pd.DataFrame([{"Kategori":k,"Batas interval":f"{fmt(a)} – {fmt(b)} {unit}"} for k,(a,b) in bounds.items()]),hide_index=True,use_container_width=True)
+        counts=d.Kategori.value_counts().reindex(["Rendah","Sedang","Tinggi"],fill_value=0).rename_axis("Kategori").reset_index(name="Jumlah wilayah")
+        fcat=px.bar(counts,x="Kategori",y="Jumlah wilayah",color="Kategori",text="Jumlah wilayah",color_discrete_map=CAT_COLORS)
+        fcat.update_layout(template="plotly_white",height=320,showlegend=False)
+        st.plotly_chart(fcat,use_container_width=True)
+    else: st.warning("Interval kategori tidak ditemukan pada sheet indikator ini.")
 
-# ============================================================
-# 6. INFORMASI INDIKATOR
-# ============================================================
+    section("VISUALISASI DATA",f"{meta['nama']} pada {year}; warna menunjukkan kategori interval.")
+    if chart_type=="Grafik Batang":
+        fig=px.bar(d.sort_values("Nilai"),x="Nilai",y="Wilayah",orientation="h",color="Kategori",text="Nilai",color_discrete_map=CAT_COLORS)
+        fig.update_traces(texttemplate="%{text:.2f}",textposition="outside")
+        fig.update_layout(template="plotly_white",height=650,xaxis_title=f"Nilai ({unit})",yaxis_title="")
+    elif chart_type=="Histogram":
+        fig=px.histogram(d,x="Nilai",color="Kategori",nbins=10,color_discrete_map=CAT_COLORS)
+        fig.add_vline(x=avg,line_dash="dash",line_color=C["red"],annotation_text="Rata-rata")
+        fig.add_vline(x=med,line_dash="dot",line_color=C["teal"],annotation_text="Median")
+        fig.update_layout(template="plotly_white",height=430,xaxis_title=f"Nilai ({unit})")
+    elif chart_type=="Boxplot":
+        fig=px.box(d,y="Nilai",points="all",hover_name="Wilayah",color_discrete_sequence=[C["blue"]])
+        fig.update_layout(template="plotly_white",height=430,yaxis_title=f"Nilai ({unit})")
+    else:
+        trend=all_ind.groupby("Tahun",as_index=False).Nilai.mean()
+        fig=px.line(trend,x="Tahun",y="Nilai",markers=True,text="Nilai")
+        fig.update_traces(line=dict(color=C["blue"],width=3),marker=dict(size=9,color=C["sky"]),textposition="top center")
+        fig.update_layout(template="plotly_white",height=430,xaxis_title="Tahun",yaxis_title=f"Rata-rata ({unit})",xaxis=dict(tickmode="array",tickvals=TAHUN))
+    st.plotly_chart(fig,use_container_width=True)
 
-bagian("INFORMASI INDIKATOR", "Identitas dan ringkasan indikator yang dianalisis.")
-st.markdown(
-    f"""<div style="background:#FFFFFF;border:1px solid #CFE3F5;border-radius:11px;
-    padding:17px;line-height:1.9;color:{C['text']};">
-    <b style="color:{C['primary']};">Kelompok indikator:</b> {html.escape(str(kelompok))}<br>
-    <b style="color:{C['primary']};">Nama indikator:</b> {html.escape(str(indikator))}<br>
-    <b style="color:{C['primary']};">Tahun pengamatan:</b> {tahun}<br>
-    <b style="color:{C['primary']};">Jumlah kabupaten/kota:</b> {jumlah_wilayah}<br>
-    <b style="color:{C['teal']};">Wilayah dengan nilai tertinggi:</b> {html.escape(str(wilayah_tertinggi))}<br>
-    <b style="color:{C['red']};">Wilayah dengan nilai terendah:</b> {html.escape(str(wilayah_terendah))}
-    </div>""",
-    unsafe_allow_html=True
-)
+    section("PERINGKAT KABUPATEN/KOTA",f"Urutan nilai tertinggi ke terendah | {year} | {unit}")
+    rank=d[["Wilayah","Nilai","Kategori"]].copy().reset_index(drop=True)
+    rank.index=rank.index+1
+    rank.index.name="Peringkat"
+    rank=rank.rename(columns={"Wilayah":"Kabupaten/Kota","Nilai":f"Nilai ({unit})"})
+    st.dataframe(rank,use_container_width=True)
 
-# ============================================================
-# 7. VISUALISASI GRAFIK
-# ============================================================
-
-bagian("VISUALISASI DATA", "Grafik berubah mengikuti pilihan indikator, tahun, dan jenis grafik.")
-
-plt.rcParams.update({
-    "figure.facecolor": C["panel"],
-    "axes.facecolor": C["panel"],
-    "axes.edgecolor": C["grid"],
-    "axes.labelcolor": C["text"],
-    "xtick.color": C["text"],
-    "ytick.color": C["text"],
-    "text.color": C["text"],
-    "grid.color": C["grid"],
-    "font.family": "DejaVu Sans"
-})
-
-fig, ax = plt.subplots(figsize=(12, 5.8))
-
-if jenis_grafik == "Grafik Batang":
-    data_plot = df_tahun.head(jumlah).sort_values("Nilai", ascending=True)
-    bars = ax.barh(
-        data_plot["Wilayah"], data_plot["Nilai"],
-        color=C["secondary"], edgecolor=C["primary"], linewidth=0.8
-    )
-    for bar in bars:
-        ax.text(
-            bar.get_width(), bar.get_y() + bar.get_height()/2,
-            "  " + format_angka(bar.get_width()),
-            va="center", color=C["navy"], fontsize=9
-        )
-    ax.set_title(
-        f"Perbandingan {indikator} Antarwilayah Tahun {tahun}",
-        color=C["navy"], fontsize=13, fontweight="bold", pad=15
-    )
-    ax.set_xlabel("Nilai Indikator")
-    ax.set_ylabel("Kabupaten/Kota")
-
-elif jenis_grafik == "Histogram":
-    ax.hist(nilai, bins=10, color=C["secondary"], edgecolor=C["navy"], alpha=0.85)
-    ax.axvline(rata_rata, color=C["red"], linestyle="--", linewidth=2, label="Rata-rata")
-    ax.axvline(median, color=C["teal"], linestyle=":", linewidth=2, label="Median")
-    ax.set_title(f"Distribusi {indikator}", color=C["navy"], fontweight="bold")
-    ax.set_xlabel("Nilai Indikator")
-    ax.set_ylabel("Frekuensi")
-    ax.legend()
-
-elif jenis_grafik == "Boxplot":
-    ax.boxplot(
-        nilai, patch_artist=True,
-        boxprops={"facecolor": C["light"], "edgecolor": C["primary"]},
-        medianprops={"color": C["red"], "linewidth": 2.5},
-        whiskerprops={"color": C["primary"]},
-        capprops={"color": C["primary"]},
-        flierprops={"markerfacecolor": C["amber"], "marker": "o", "markersize": 7}
-    )
-    ax.set_title(f"Sebaran {indikator} Antarwilayah", color=C["navy"], fontweight="bold")
-    ax.set_ylabel("Nilai Indikator")
-    ax.set_xticks([1])
-    ax.set_xticklabels(["Sumatera Barat"])
-
-elif jenis_grafik == "Tren 2021–2025":
-    data_tren = df_indikator.groupby("Tahun")["Nilai"].mean().reset_index()
-    ax.plot(
-        data_tren["Tahun"], data_tren["Nilai"],
-        marker="o", markersize=9, linewidth=3, color=C["primary"],
-        markerfacecolor=C["secondary"], markeredgecolor=C["navy"]
-    )
-    for _, baris in data_tren.iterrows():
-        ax.annotate(
-            format_angka(baris["Nilai"]), (baris["Tahun"], baris["Nilai"]),
-            xytext=(0, 12), textcoords="offset points", ha="center",
-            color=C["navy"], fontsize=9
-        )
-    ax.set_title(
-        f"Tren Rata-rata {indikator} Tahun 2021–2025",
-        color=C["navy"], fontweight="bold"
-    )
-    ax.set_xlabel("Tahun")
-    ax.set_ylabel("Rata-rata Nilai")
-    ax.set_xticks(TAHUN)
-
-ax.grid(axis="y", alpha=0.45)
-ax.set_axisbelow(True)
-for spine in ax.spines.values():
-    spine.set_color(C["grid"])
-plt.tight_layout()
-st.pyplot(fig, use_container_width=True)
-plt.close(fig)
-
-# ============================================================
-# 8. TABEL KABUPATEN/KOTA
-# ============================================================
-
-bagian("RINCIAN DATA KABUPATEN/KOTA", "Daftar wilayah diurutkan berdasarkan nilai indikator.")
-tabel = df_tahun[["Wilayah", "Tahun", "Nilai"]].copy()
-tabel = tabel.rename(columns={
-    "Wilayah": "Kabupaten/Kota",
-    "Tahun": "Tahun Pengamatan",
-    "Nilai": "Nilai Indikator"
-})
-tabel["Nilai Indikator"] = tabel["Nilai Indikator"].round(2)
-tabel = tabel.head(jumlah).reset_index(drop=True)
-tabel.index = tabel.index + 1
-st.dataframe(
-    tabel.style.format({"Nilai Indikator": "{:.2f}"}),
-    use_container_width=True
-)
-
-# ============================================================
-# 9. RINGKASAN STATISTIK DESKRIPTIF
-# ============================================================
-
-bagian("RINGKASAN STATISTIK DESKRIPTIF", "Ukuran pemusatan dan penyebaran data.")
-ringkasan = pd.DataFrame({
-    "Ukuran Statistik": [
-        "Rata-rata", "Median", "Standar deviasi populasi",
-        "Nilai maksimum", "Nilai minimum", "Rentang"
-    ],
-    "Nilai": [
-        format_angka(rata_rata), format_angka(median),
-        format_angka(standar_deviasi), format_angka(nilai_tertinggi),
-        format_angka(nilai_terendah),
-        format_angka(nilai_tertinggi - nilai_terendah)
+    section("STATISTIK DESKRIPTIF LENGKAP","Perhitungan berdasarkan seluruh kabupaten/kota yang memiliki nilai pada tahun terpilih.")
+    mode=v.mode()
+    mode_txt=", ".join(fmt(x,4) for x in mode.tolist()) if len(mode) and len(mode)<len(v) else "Tidak ada modus tunggal"
+    q1,q2,q3=v.quantile(.25),v.quantile(.50),v.quantile(.75)
+    sds=v.std(ddof=1); mean=v.mean()
+    cv=(sds/mean*100) if mean!=0 else np.nan
+    desc=[
+        ("Jumlah observasi (N)",len(v),"wilayah"),("Jumlah nilai (total)",v.sum(),unit),
+        ("Rata-rata (mean)",mean,unit),("Median",q2,unit),("Modus",mode_txt,unit),
+        ("Minimum",v.min(),unit),("Kuartil 1 (Q1)",q1,unit),("Kuartil 2 (Q2)",q2,unit),
+        ("Kuartil 3 (Q3)",q3,unit),("Maksimum",v.max(),unit),("Rentang (range)",v.max()-v.min(),unit),
+        ("Interquartile range (IQR)",q3-q1,unit),("Varians sampel",v.var(ddof=1),unit+"²"),
+        ("Standar deviasi sampel",sds,unit),("Varians populasi",v.var(ddof=0),unit+"²"),
+        ("Standar deviasi populasi",v.std(ddof=0),unit),("Koefisien variasi (CV)",cv,"%"),
+        ("Skewness",v.skew(),"tanpa satuan"),("Kurtosis",v.kurt(),"tanpa satuan")
     ]
-})
-st.dataframe(ringkasan, hide_index=True, use_container_width=True)
+    st.dataframe(pd.DataFrame([{"Ukuran statistik":a,"Nilai":b if isinstance(b,str) else fmt(b,4),"Satuan":c} for a,b,c in desc]),hide_index=True,use_container_width=True)
+    st.caption("Varians/SD sampel menggunakan pembagi N−1; populasi menggunakan pembagi N. CV = SD sampel ÷ mean × 100%.")
 
-st.markdown(
-    f"""<div style="text-align:center;color:{C['muted']};font-size:12px;padding:22px 0 5px 0;">
-    Dashboard Statistik Sumatera Barat | Periode 2021–2025
-    </div>""",
-    unsafe_allow_html=True
-)
+# ============================================================
+# 2. PETA TEMATIK INTERAKTIF
+# ============================================================
+elif page=="Peta Tematik":
+    section("PETA TEMATIK SUMATERA BARAT","Pilih indikator dan tahun. Klik wilayah pada peta untuk melihat nilai, kategori, dan peringkat.")
+    code,year=shared_filters("map")
+    meta=INDIKATOR[code]; unit=meta["satuan"]
+    d=data[(data.Kode==code)&(data.Tahun==year)].copy()
+    d["Nama_norm"]=d.Wilayah.map(normalize_name)
+    d["Kategori"]=d.Nilai.map(lambda x:category(x,INTERVAL.get(code,{})))
+    bounds=INTERVAL.get(code,{})
+    if bounds:
+        st.caption("Interval: "+ " | ".join([f"{k}: {fmt(a)}–{fmt(b)} {unit}" for k,(a,b) in bounds.items()]))
+    with st.spinner("Mengambil batas administrasi kabupaten/kota dari layanan BIG..."):
+        geojson=None
+        urls=[
+            "https://geoservices.big.go.id/rbi/rest/services/BATASWILAYAH/BATAS_KABKOTA_AR/MapServer/0/query",
+            "https://geoservices.big.go.id/rbi/rest/services/BATASWILAYAH/ADMINISTRASIDESA_AR/MapServer/0/query"
+        ]
+        params={"where":"1=1","outFields":"*","returnGeometry":"true","outSR":"4326","f":"geojson"}
+        for url in urls[:1]:
+            try:
+                response=requests.get(url,params=params,timeout=35)
+                response.raise_for_status()
+                candidate=response.json()
+                if candidate.get("features"): geojson=candidate; break
+            except Exception:
+                continue
+    if geojson:
+        features=[]
+        for feature in geojson.get("features",[]):
+            props=feature.get("properties",{})
+            name=next((props[k] for k in props if str(k).upper() in ["WADMKK","KABKOTA","NAMOBJ","WADM_KK"]),None)
+            if not name: continue
+            norm=normalize_name(name)
+            match=d[d.Nama_norm==norm]
+            if match.empty:
+                # beberapa atribut BIG menyertakan awalan KABUPATEN/KOTA
+                match=d[d.Nama_norm.apply(lambda z:z in norm or norm in z)]
+            if match.empty: continue
+            row=match.iloc[0]
+            props["__wilayah_excel"]=row.Wilayah
+            props["__nilai"]=float(row.Nilai)
+            props["__kategori"]=row.Kategori
+            props["__unit"]=unit
+            features.append(feature)
+        geojson["features"]=features
+        if features:
+            m=folium.Map(location=[-0.6,100.6],zoom_start=7,tiles="CartoDB positron")
+            folium.GeoJson(
+                geojson,
+                name="Kabupaten/Kota",
+                style_function=lambda f:{
+                    "fillColor":CAT_COLORS.get(f["properties"].get("__kategori"),"#B8C7D8"),
+                    "color":"#FFFFFF","weight":1.4,"fillOpacity":0.78
+                },
+                tooltip=folium.GeoJsonTooltip(
+                    fields=["__wilayah_excel","__nilai","__kategori"],
+                    aliases=["Kabupaten/Kota:","Nilai:","Kategori:"],
+                    localize=True,sticky=True
+                ),
+                popup=folium.GeoJsonPopup(
+                    fields=["__wilayah_excel","__nilai","__kategori"],
+                    aliases=["Kabupaten/Kota:","Nilai:","Kategori:"],
+                    localize=True
+                )
+            ).add_to(m)
+            folium.LayerControl().add_to(m)
+            st_folium(m,use_container_width=True,height=610,returned_objects=[])
+            st.markdown("**Legenda:** 🔵 Rendah &nbsp;&nbsp; 🟠 Sedang &nbsp;&nbsp; 🔷 Tinggi")
+            st.caption(f"Wilayah yang berhasil dicocokkan dengan batas BIG: {len(features)} dari {len(d)}.")
+        else:
+            st.warning("Batas peta berhasil diunduh, tetapi nama wilayah pada atribut BIG tidak cocok dengan nama di Excel.")
+            st.dataframe(d[["Wilayah","Nilai","Kategori"]].sort_values("Nilai",ascending=False),hide_index=True,use_container_width=True)
+    else:
+        st.warning("Layanan batas administrasi BIG belum merespons. Peta tidak dapat ditampilkan saat ini; data dan klasifikasi tetap tersedia di tabel berikut.")
+        st.dataframe(d[["Wilayah","Nilai","Kategori"]].sort_values("Nilai",ascending=False),hide_index=True,use_container_width=True)
+
+# ============================================================
+# 3. PROFIL / ANALISIS KABUPATEN-KOTA
+# ============================================================
+elif page=="Analisis Kabupaten/Kota":
+    section("ANALISIS KABUPATEN/KOTA","Profil setiap wilayah, perkembangan 2021–2025, perbandingan dengan rata-rata seluruh kabupaten/kota, dan statistik deskriptif.")
+    region=st.selectbox("Pilih kabupaten/kota",REGIONS)
+    region_data=data[data.Wilayah==region].copy()
+    st.markdown(f"### {region}")
+    st.caption("Profil indikator tersedia pada workbook untuk periode 2021–2025.")
+    a,b=st.columns(2)
+    with a:
+        indicator=st.selectbox("Pilih indikator untuk melihat tren",CODES,format_func=lambda k:INDIKATOR[k]["nama"],key="profile_ind")
+    with b:
+        year=st.selectbox("Tahun untuk perbandingan",TAHUN,index=4,key="profile_year")
+    meta=INDIKATOR[indicator]
+    one=region_data[region_data.Kode==indicator].sort_values("Tahun")
+    all_year=data[(data.Kode==indicator)&(data.Tahun==year)]
+    chosen=one[one.Tahun==year]
+    if chosen.empty: st.warning("Nilai wilayah tidak tersedia pada tahun terpilih.")
+    else:
+        value=float(chosen.iloc[0].Nilai)
+        avg=all_year.Nilai.mean()
+        cat=category(value,INTERVAL.get(indicator,{}))
+        rank=int(all_year.Nilai.rank(ascending=False,method="min")[all_year.Wilayah==region].iloc[0])
+        k=st.columns(4)
+        k[0].metric("Nilai wilayah",fmt(value),meta["satuan"])
+        k[1].metric("Kategori",cat)
+        k[2].metric("Peringkat",f"{rank} dari {len(all_year)}")
+        k[3].metric("Rata-rata 19 wilayah",fmt(avg),meta["satuan"])
+        diff=value-avg
+        if diff>0: st.success(f"Nilai {region} berada {fmt(abs(diff))} {meta['satuan']} di atas rata-rata kabupaten/kota pada {year}.")
+        elif diff<0: st.info(f"Nilai {region} berada {fmt(abs(diff))} {meta['satuan']} di bawah rata-rata kabupaten/kota pada {year}.")
+        else: st.info("Nilai wilayah sama dengan rata-rata kabupaten/kota.")
+        section("TREN INDIKATOR 2021–2025",meta["nama"])
+        fig=px.line(one,x="Tahun",y="Nilai",markers=True,text="Nilai")
+        fig.update_traces(line=dict(color=C["blue"],width=3),marker=dict(size=10,color=C["sky"]),textposition="top center")
+        fig.update_layout(template="plotly_white",height=400,yaxis_title=f"Nilai ({meta['satuan']})",xaxis=dict(tickmode="array",tickvals=TAHUN))
+        st.plotly_chart(fig,use_container_width=True)
+        if len(one)>=2:
+            change=float(one.iloc[-1].Nilai-one.iloc[0].Nilai)
+            st.metric("Perubahan 2021–2025",fmt(change),meta["satuan"])
+    section("RINGKASAN SELURUH INDIKATOR WILAYAH",f"Nilai {region} dibandingkan rata-rata kabupaten/kota pada {year}.")
+    rows=[]
+    for code in CODES:
+        sub=region_data[(region_data.Kode==code)&(region_data.Tahun==year)]
+        peer=data[(data.Kode==code)&(data.Tahun==year)]
+        if sub.empty: continue
+        val=float(sub.iloc[0].Nilai); mean=peer.Nilai.mean()
+        rows.append({"Indikator":INDIKATOR[code]["nama"],"Nilai wilayah":fmt(val),"Rata-rata daerah":fmt(mean),"Kategori":category(val,INTERVAL.get(code,{})),"Selisih dari rata-rata":fmt(val-mean),"Satuan":INDIKATOR[code]["satuan"]})
+    st.dataframe(pd.DataFrame(rows),hide_index=True,use_container_width=True)
+    section("STATISTIK DESKRIPTIF WILAYAH","Statistik dihitung dari seluruh nilai indikator yang tersedia untuk wilayah terpilih, bukan gabungan satuan.")
+    # Statistics by indicator across years, not mixing units
+    desc_rows=[]
+    for code in CODES:
+        vals=region_data.loc[region_data.Kode==code,"Nilai"].dropna()
+        if vals.empty: continue
+        desc_rows.append({"Indikator":INDIKATOR[code]["nama"],"Mean 2021–2025":fmt(vals.mean()),"Median":fmt(vals.median()),"Minimum":fmt(vals.min()),"Maksimum":fmt(vals.max()),"Perubahan awal-akhir":fmt(vals.iloc[-1]-vals.iloc[0]),"Satuan":INDIKATOR[code]["satuan"]})
+    st.dataframe(pd.DataFrame(desc_rows),hide_index=True,use_container_width=True)
+
+# ============================================================
+# 4. KORELASI SPEARMAN + KURVA MONOTONIK
+# ============================================================
+else:
+    section("ANALISIS KORELASI SPEARMAN","Mengukur arah dan kekuatan hubungan monotonik dua indikator antar kabupaten/kota.")
+    c1,c2,c3=st.columns(3)
+    with c1: code_x=st.selectbox("Indikator X",CODES,format_func=lambda k:INDIKATOR[k]["nama"],key="spx")
+    with c2: code_y=st.selectbox("Indikator Y",CODES,index=1 if len(CODES)>1 else 0,format_func=lambda k:INDIKATOR[k]["nama"],key="spy")
+    with c3: year=st.selectbox("Tahun analisis",TAHUN,index=4,key="spyear")
+    if code_x==code_y:
+        st.warning("Pilih dua indikator yang berbeda.")
+    else:
+        dx=data[(data.Kode==code_x)&(data.Tahun==year)][["Wilayah","Nilai"]].rename(columns={"Nilai":"X"})
+        dy=data[(data.Kode==code_y)&(data.Tahun==year)][["Wilayah","Nilai"]].rename(columns={"Nilai":"Y"})
+        pair=dx.merge(dy,on="Wilayah").dropna()
+        n=len(pair)
+        if n<3:
+            st.warning("Jumlah pasangan kurang dari tiga.")
+        else:
+            rho,p=spearmanr(pair.X,pair.Y)
+            absrho=abs(rho)
+            strength=("Sangat lemah" if absrho<.20 else "Lemah" if absrho<.40 else "Sedang" if absrho<.60 else "Kuat" if absrho<.80 else "Sangat kuat")
+            direction="Positif" if rho>0 else "Negatif" if rho<0 else "Tidak ada arah"
+            sig="signifikan" if p<.05 else "tidak signifikan"
+            section("HASIL UJI SPEARMAN",f"Tahun {year} | N = {n} kabupaten/kota")
+            m=st.columns(5)
+            m[0].metric("Koefisien rho",fmt(rho,4))
+            m[1].metric("Arah hubungan",direction)
+            m[2].metric("Kekuatan",strength)
+            m[3].metric("P-value",fmt(p,4))
+            m[4].metric("Jumlah pasangan",n)
+            mx,my=INDIKATOR[code_x],INDIKATOR[code_y]
+            st.info(f"Hubungan antara **{mx['nama']}** dan **{my['nama']}** pada {year} memiliki korelasi Spearman **{fmt(rho,4)}**. Arah hubungan **{direction.lower()}** dengan kekuatan **{strength.lower()}**. Hasil uji pada taraf 5% **{sig}**. Korelasi tidak membuktikan sebab-akibat.")
+            section("DIAGRAM PENCAR DAN KURVA TREN MONOTONIK","Kurva menggunakan Isotonic Regression (monotonik nonmenurun/menaik sesuai arah rho), lalu dihaluskan dengan PCHIP. Kurva ini visualisasi pola, bukan garis regresi linear.")
+            pair=pair.sort_values("X").reset_index(drop=True)
+            fig=go.Figure()
+            fig.add_trace(go.Scatter(x=pair.X,y=pair.Y,mode="markers+text",text=pair.Wilayah,textposition="top center",name="Kabupaten/Kota",marker=dict(size=9,color=C["blue"]),hovertemplate="%{text}<br>X=%{x}<br>Y=%{y}<extra></extra>"))
+            if pair.X.nunique()>1:
+                iso=IsotonicRegression(increasing=(rho>=0),out_of_bounds="clip")
+                fitted=iso.fit_transform(pair.X.to_numpy(),pair.Y.to_numpy())
+                curve=pd.DataFrame({"X":pair.X.to_numpy(),"Yfit":fitted}).groupby("X",as_index=False).Yfit.mean().sort_values("X")
+                if len(curve)>=2:
+                    xnew=np.linspace(curve.X.min(),curve.X.max(),250)
+                    # PCHIP mempertahankan bentuk dan sifat monotonik dari titik isotonic.
+                    ynew=PchipInterpolator(curve.X,curve.Yfit)(xnew)
+                    fig.add_trace(go.Scatter(x=xnew,y=ynew,mode="lines",name="Kurva tren monotonik",line=dict(color=C["red"],width=4)))
+            fig.update_layout(template="plotly_white",height=600,xaxis_title=f"{mx['nama']} ({mx['satuan']})",yaxis_title=f"{my['nama']} ({my['satuan']})",legend=dict(orientation="h",y=1.08))
+            st.plotly_chart(fig,use_container_width=True)
+            section("DATA PASANGAN DAN PERINGKAT","Peringkat dihitung dengan metode average agar nilai yang sama (ties) memperoleh peringkat rata-rata.")
+            pair["Peringkat X"]=pair.X.rank(method="average")
+            pair["Peringkat Y"]=pair.Y.rank(method="average")
+            pair["Selisih peringkat"]=pair["Peringkat X"]-pair["Peringkat Y"]
+            pair["Kuadrat selisih peringkat"]=pair["Selisih peringkat"]**2
+            st.dataframe(pair.rename(columns={"Wilayah":"Kabupaten/Kota"}),hide_index=True,use_container_width=True)
+            st.caption("Koefisien dan p-value dihitung menggunakan scipy.stats.spearmanr. Kurva isotonic/PCHIP hanya membantu memvisualisasikan pola monotonik.")
+
+st.markdown("---")
+st.markdown(f"""<div style="text-align:center;color:{C['muted']};font-size:12px;padding:12px 0;">
+Sumber data indikator: <b>Badan Pusat Statistik Sumatera Barat</b><br>
+Sumber batas administrasi: <b>Badan Informasi Geospasial (BIG)</b><br>
+Dashboard Statistik dan Kebijakan Publik | Periode 2021–2025
+</div>""",unsafe_allow_html=True)

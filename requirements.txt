@@ -1,5 +1,10 @@
-streamlit
-pandas
-numpy
-matplotlib
-openpyxl
+streamlit>=1.40,<2.0
+pandas>=2.1
+numpy>=1.26
+openpyxl>=3.1
+plotly>=5.20
+scipy>=1.11
+scikit-learn>=1.4
+requests>=2.31
+folium>=0.16
+streamlit-folium>=0.20

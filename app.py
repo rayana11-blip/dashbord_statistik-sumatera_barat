@@ -269,82 +269,334 @@ if page=="Dashboard Indikator":
     st.caption("Varians/SD sampel menggunakan pembagi N−1; populasi menggunakan pembagi N. CV = SD sampel ÷ mean × 100%.")
 
 # ============================================================
-# 2. PETA TEMATIK INTERAKTIF
+# 2. PETA TEMATIK INTERAKTIF - PERBAIKAN BIG
 # ============================================================
 elif page=="Peta Tematik":
-    section("PETA TEMATIK SUMATERA BARAT","Pilih indikator dan tahun. Klik wilayah pada peta untuk melihat nilai, kategori, dan peringkat.")
-    code,year=shared_filters("map")
-    meta=INDIKATOR[code]; unit=meta["satuan"]
-    d=data[(data.Kode==code)&(data.Tahun==year)].copy()
-    d["Nama_norm"]=d.Wilayah.map(normalize_name)
-    d["Kategori"]=d.Nilai.map(lambda x:category(x,INTERVAL.get(code,{})))
-    bounds=INTERVAL.get(code,{})
+
+    section(
+        "PETA TEMATIK SUMATERA BARAT",
+        "Peta interaktif 19 kabupaten/kota berdasarkan indikator dan tahun terpilih."
+    )
+
+    code, year = shared_filters("map")
+    meta = INDIKATOR[code]
+    unit = meta["satuan"]
+
+    d = data[
+        (data.Kode == code) &
+        (data.Tahun == year)
+    ].copy()
+
+    d["Nama_norm"] = d["Wilayah"].map(normalize_name)
+    d["Kategori"] = d["Nilai"].map(
+        lambda x: category(x, INTERVAL.get(code, {}))
+    )
+
+    bounds = INTERVAL.get(code, {})
+
     if bounds:
-        st.caption("Interval: "+ " | ".join([f"{k}: {fmt(a)}–{fmt(b)} {unit}" for k,(a,b) in bounds.items()]))
-    with st.spinner("Mengambil batas administrasi kabupaten/kota dari layanan BIG..."):
-        geojson=None
-        urls=[
-            "https://geoservices.big.go.id/rbi/rest/services/BATASWILAYAH/BATAS_KABKOTA_AR/MapServer/0/query",
-            "https://geoservices.big.go.id/rbi/rest/services/BATASWILAYAH/ADMINISTRASIDESA_AR/MapServer/0/query"
-        ]
-        params={"where":"1=1","outFields":"*","returnGeometry":"true","outSR":"4326","f":"geojson"}
-        for url in urls[:1]:
-            try:
-                response=requests.get(url,params=params,timeout=35)
-                response.raise_for_status()
-                candidate=response.json()
-                if candidate.get("features"): geojson=candidate; break
-            except Exception:
+        st.caption(
+            "Interval kategori: " +
+            " | ".join([
+                f"{k}: {fmt(a)}–{fmt(b)} {unit}"
+                for k, (a, b) in bounds.items()
+            ])
+        )
+
+    st.markdown("### Peta Kabupaten/Kota Sumatera Barat")
+
+    geojson = None
+    error_message = None
+
+    # Endpoint layer batas kabupaten/kota BIG
+    url = (
+        "https://geoservices.big.go.id/rbi/rest/services/"
+        "BATASWILAYAH/BATAS_KABKOTA_AR/MapServer/0/query"
+    )
+
+    # Hanya meminta wilayah Provinsi Sumatera Barat
+    params = {
+        "where": "UPPER(WADMPR) = 'SUMATERA BARAT'",
+        "outFields": "WADMKK,WADMPR,NAMOBJ,KDPBPS",
+        "returnGeometry": "true",
+        "outSR": "4326",
+        "f": "geojson"
+    }
+
+    with st.spinner(
+        "Mengambil batas administrasi Sumatera Barat dari BIG..."
+    ):
+        try:
+            response = requests.get(
+                url,
+                params=params,
+                timeout=60,
+                headers={"User-Agent": "Dashboard-Statistik-Sumbar"}
+            )
+
+            response.raise_for_status()
+            result = response.json()
+
+            if result.get("error"):
+                error_message = str(result["error"])
+            elif result.get("features"):
+                geojson = result
+            else:
+                error_message = (
+                    "BIG merespons, tetapi tidak mengirimkan "
+                    "fitur batas wilayah Sumatera Barat."
+                )
+
+        except requests.exceptions.Timeout:
+            error_message = (
+                "Koneksi ke BIG mengalami timeout. "
+                "Silakan coba kembali beberapa saat lagi."
+            )
+
+        except requests.exceptions.RequestException as e:
+            error_message = f"Koneksi ke BIG gagal: {e}"
+
+        except Exception as e:
+            error_message = f"Terjadi kesalahan: {e}"
+
+    if geojson is not None:
+
+        features_cocok = []
+
+        # Mencocokkan nama wilayah BIG dengan nama di Excel
+        for feature in geojson.get("features", []):
+
+            props = feature.get("properties", {})
+
+            nama_big = props.get("WADMKK", "")
+
+            if not nama_big:
+                nama_big = props.get("NAMOBJ", "")
+
+            nama_normal = normalize_name(nama_big)
+
+            cocok = d[
+                d["Nama_norm"] == nama_normal
+            ]
+
+            # Pencocokan alternatif jika nama tidak persis sama
+            if cocok.empty:
+                cocok = d[
+                    d["Nama_norm"].apply(
+                        lambda x: (
+                            x in nama_normal or
+                            nama_normal in x
+                        )
+                    )
+                ]
+
+            if cocok.empty:
                 continue
-    if geojson:
-        features=[]
-        for feature in geojson.get("features",[]):
-            props=feature.get("properties",{})
-            name=next((props[k] for k in props if str(k).upper() in ["WADMKK","KABKOTA","NAMOBJ","WADM_KK"]),None)
-            if not name: continue
-            norm=normalize_name(name)
-            match=d[d.Nama_norm==norm]
-            if match.empty:
-                # beberapa atribut BIG menyertakan awalan KABUPATEN/KOTA
-                match=d[d.Nama_norm.apply(lambda z:z in norm or norm in z)]
-            if match.empty: continue
-            row=match.iloc[0]
-            props["__wilayah_excel"]=row.Wilayah
-            props["__nilai"]=float(row.Nilai)
-            props["__kategori"]=row.Kategori
-            props["__unit"]=unit
-            features.append(feature)
-        geojson["features"]=features
-        if features:
-            m=folium.Map(location=[-0.6,100.6],zoom_start=7,tiles="CartoDB positron")
+
+            baris = cocok.iloc[0]
+
+            # Menghitung peringkat wilayah
+            peringkat = int(
+                d["Nilai"].rank(
+                    ascending=False,
+                    method="min"
+                )[cocok.index[0]]
+            )
+
+            # Menambahkan informasi indikator ke poligon
+            props["nama_wilayah_excel"] = str(baris["Wilayah"])
+            props["nilai_indikator"] = float(baris["Nilai"])
+            props["kategori_interval"] = str(baris["Kategori"])
+            props["peringkat_wilayah"] = peringkat
+            props["satuan_indikator"] = unit
+
+            features_cocok.append(feature)
+
+        geojson["features"] = features_cocok
+
+        if features_cocok:
+
+            # Membuat peta
+            peta = folium.Map(
+                location=[-0.6, 100.6],
+                zoom_start=7,
+                tiles="CartoDB positron",
+                control_scale=True
+            )
+
+            # Pewarnaan berdasarkan kategori interval
+            def warna_wilayah(feature):
+
+                kategori = feature["properties"].get(
+                    "kategori_interval",
+                    "Tidak tersedia"
+                )
+
+                return {
+                    "fillColor": CAT_COLORS.get(
+                        kategori,
+                        "#AAB7C4"
+                    ),
+                    "color": "#FFFFFF",
+                    "weight": 1.5,
+                    "fillOpacity": 0.80
+                }
+
+            # Menambahkan poligon dan informasi saat diklik
             folium.GeoJson(
                 geojson,
-                name="Kabupaten/Kota",
-                style_function=lambda f:{
-                    "fillColor":CAT_COLORS.get(f["properties"].get("__kategori"),"#B8C7D8"),
-                    "color":"#FFFFFF","weight":1.4,"fillOpacity":0.78
+                name="Kategori indikator",
+
+                style_function=warna_wilayah,
+
+                highlight_function=lambda feature: {
+                    "weight": 3,
+                    "color": "#164B78",
+                    "fillOpacity": 0.95
                 },
+
                 tooltip=folium.GeoJsonTooltip(
-                    fields=["__wilayah_excel","__nilai","__kategori"],
-                    aliases=["Kabupaten/Kota:","Nilai:","Kategori:"],
-                    localize=True,sticky=True
+                    fields=[
+                        "nama_wilayah_excel",
+                        "nilai_indikator",
+                        "kategori_interval"
+                    ],
+                    aliases=[
+                        "Kabupaten/Kota:",
+                        "Nilai indikator:",
+                        "Kategori:"
+                    ],
+                    localize=True,
+                    sticky=True
                 ),
+
                 popup=folium.GeoJsonPopup(
-                    fields=["__wilayah_excel","__nilai","__kategori"],
-                    aliases=["Kabupaten/Kota:","Nilai:","Kategori:"],
+                    fields=[
+                        "nama_wilayah_excel",
+                        "nilai_indikator",
+                        "kategori_interval",
+                        "peringkat_wilayah",
+                        "satuan_indikator"
+                    ],
+                    aliases=[
+                        "Kabupaten/Kota:",
+                        "Nilai:",
+                        "Kategori:",
+                        "Peringkat:",
+                        "Satuan:"
+                    ],
                     localize=True
                 )
-            ).add_to(m)
-            folium.LayerControl().add_to(m)
-            st_folium(m,use_container_width=True,height=610,returned_objects=[])
-            st.markdown("**Legenda:** 🔵 Rendah &nbsp;&nbsp; 🟠 Sedang &nbsp;&nbsp; 🔷 Tinggi")
-            st.caption(f"Wilayah yang berhasil dicocokkan dengan batas BIG: {len(features)} dari {len(d)}.")
+            ).add_to(peta)
+
+            folium.LayerControl().add_to(peta)
+
+            # Menampilkan peta di Streamlit
+            st_folium(
+                peta,
+                use_container_width=True,
+                height=620,
+                returned_objects=[]
+            )
+
+            # Legenda peta
+            st.markdown("### Legenda Kategori")
+
+            l1, l2, l3 = st.columns(3)
+
+            l1.markdown(
+                f"<div style='background:{CAT_COLORS['Rendah']};"
+                "padding:12px;border-radius:8px;color:white;"
+                "text-align:center;font-weight:bold'>RENDAH</div>",
+                unsafe_allow_html=True
+            )
+
+            l2.markdown(
+                f"<div style='background:{CAT_COLORS['Sedang']};"
+                "padding:12px;border-radius:8px;color:white;"
+                "text-align:center;font-weight:bold'>SEDANG</div>",
+                unsafe_allow_html=True
+            )
+
+            l3.markdown(
+                f"<div style='background:{CAT_COLORS['Tinggi']};"
+                "padding:12px;border-radius:8px;color:white;"
+                "text-align:center;font-weight:bold'>TINGGI</div>",
+                unsafe_allow_html=True
+            )
+
+            st.success(
+                f"Peta berhasil dimuat. "
+                f"{len(features_cocok)} dari {len(d)} "
+                f"wilayah berhasil dicocokkan."
+            )
+
+            # Tabel pendamping
+            section(
+                "DATA WILAYAH PADA PETA",
+                f"{meta['nama']} | Tahun {year}"
+            )
+
+            tabel_peta = d[
+                ["Wilayah", "Nilai", "Kategori"]
+            ].copy()
+
+            tabel_peta["Peringkat"] = (
+                tabel_peta["Nilai"]
+                .rank(ascending=False, method="min")
+                .astype(int)
+            )
+
+            tabel_peta = tabel_peta.sort_values(
+                "Nilai",
+                ascending=False
+            )
+
+            tabel_peta = tabel_peta.rename(
+                columns={
+                    "Wilayah": "Kabupaten/Kota",
+                    "Nilai": f"Nilai ({unit})"
+                }
+            )
+
+            st.dataframe(
+                tabel_peta,
+                hide_index=True,
+                use_container_width=True
+            )
+
         else:
-            st.warning("Batas peta berhasil diunduh, tetapi nama wilayah pada atribut BIG tidak cocok dengan nama di Excel.")
-            st.dataframe(d[["Wilayah","Nilai","Kategori"]].sort_values("Nilai",ascending=False),hide_index=True,use_container_width=True)
+
+            st.warning(
+                "Batas wilayah berhasil diambil dari BIG, "
+                "tetapi nama kabupaten/kota belum berhasil "
+                "dicocokkan dengan workbook Excel."
+            )
+
+            st.dataframe(
+                d[["Wilayah", "Nilai", "Kategori"]],
+                hide_index=True,
+                use_container_width=True
+            )
+
     else:
-        st.warning("Layanan batas administrasi BIG belum merespons. Peta tidak dapat ditampilkan saat ini; data dan klasifikasi tetap tersedia di tabel berikut.")
-        st.dataframe(d[["Wilayah","Nilai","Kategori"]].sort_values("Nilai",ascending=False),hide_index=True,use_container_width=True)
+
+        st.error(
+            "Peta belum dapat ditampilkan. " +
+            str(error_message)
+        )
+
+        st.info(
+            "Dashboard indikator, analisis wilayah, "
+            "dan korelasi Spearman tetap dapat digunakan."
+        )
+
+        st.dataframe(
+            d[["Wilayah", "Nilai", "Kategori"]]
+            .sort_values("Nilai", ascending=False),
+            hide_index=True,
+            use_container_width=True
+        )
 
 # ============================================================
 # 3. PROFIL / ANALISIS KABUPATEN-KOTA

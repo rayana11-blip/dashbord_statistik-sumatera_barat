@@ -128,10 +128,21 @@ def load_data(path, file_mtime):
         tmp = raw[["Kabupaten/Kota"] + years].copy()
         tmp = tmp[tmp["Kabupaten/Kota"].notna()].copy()
         tmp["Kabupaten/Kota"] = tmp["Kabupaten/Kota"].astype(str).str.strip()
+        # Sisakan hanya baris kabupaten/kota; sheet juga memuat baris ringkasan
+        # seperti Median, Minimum, dan Maksimum yang bukan wilayah administratif.
         tmp = tmp[
             tmp["Kabupaten/Kota"].ne("")
-            & ~tmp["Kabupaten/Kota"].str.lower().isin(["kabupaten/kota","nan"])
-        ].head(19)
+            & ~tmp["Kabupaten/Kota"].str.lower().isin([
+                "kabupaten/kota", "nan", "median", "minimum", "maksimum",
+                "rata-rata", "rata rata", "jumlah", "provinsi sumatera barat"
+            ])
+        ].copy()
+        # Pertahankan awalan "Kota" agar Kota Solok tidak tertukar dengan Kabupaten Solok.
+        tmp["_nama_key"] = (
+            tmp["Kabupaten/Kota"].str.casefold().str.replace(r"\s+", " ", regex=True).str.strip()
+        )
+        tmp = tmp.drop_duplicates(subset="_nama_key", keep="first")
+        tmp = tmp.drop(columns="_nama_key")
         tmp = tmp.rename(columns={"Kabupaten/Kota":"Wilayah"})
         for y in years:
             tmp[y] = pd.to_numeric(tmp[y].astype(str).str.replace(",",".",regex=False), errors="coerce")
@@ -226,7 +237,7 @@ if page=="Dashboard Indikator":
     if chart_type=="Grafik Batang":
         fig=px.bar(d.sort_values("Nilai"),x="Nilai",y="Wilayah",orientation="h",color="Kategori",text="Nilai",color_discrete_map=CAT_COLORS)
         fig.update_traces(texttemplate="%{text:.2f}",textposition="outside")
-        fig.update_layout(template="plotly_white",height=650,xaxis_title=f"Nilai ({unit})",yaxis_title="")
+        fig.update_layout(template="plotly_white",height=650,xaxis_title=f"Nilai ({unit})",yaxis_title="",xaxis=dict(dtick=1))
     elif chart_type=="Histogram":
         fig=px.histogram(d,x="Nilai",color="Kategori",nbins=10,color_discrete_map=CAT_COLORS)
         fig.add_vline(x=avg,line_dash="dash",line_color=C["red"],annotation_text="Rata-rata")
@@ -623,10 +634,13 @@ elif page=="Analisis Kabupaten/Kota":
         cat=category(value,INTERVAL.get(indicator,{}))
         rank=int(all_year.Nilai.rank(ascending=False,method="min")[all_year.Wilayah==region].iloc[0])
         k=st.columns(4)
-        k[0].metric("Nilai wilayah",fmt(value),meta["satuan"])
+        k[0].metric("Nilai wilayah",fmt(value))
+        k[0].caption(f"Satuan: {meta['satuan']}")
         k[1].metric("Kategori",cat)
-        k[2].metric("Peringkat",f"{rank} dari {len(all_year)}")
-        k[3].metric("Rata-rata 19 wilayah",fmt(avg),meta["satuan"])
+        jumlah_wilayah = all_year["Wilayah"].nunique()
+        k[2].metric("Peringkat",f"{rank} dari {jumlah_wilayah}")
+        k[3].metric("Rata-rata 19 wilayah",fmt(avg))
+        k[3].caption(f"Satuan: {meta['satuan']}")
         diff=value-avg
         if diff>0: st.success(f"Nilai {region} berada {fmt(abs(diff))} {meta['satuan']} di atas rata-rata kabupaten/kota pada {year}.")
         elif diff<0: st.info(f"Nilai {region} berada {fmt(abs(diff))} {meta['satuan']} di bawah rata-rata kabupaten/kota pada {year}.")

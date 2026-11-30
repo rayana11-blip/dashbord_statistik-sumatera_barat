@@ -48,19 +48,31 @@ INDIKATOR = {
     "TPAK": {"sheet":"TPAK","nama":"Tingkat Partisipasi Angkatan Kerja (TPAK)","kelompok":"Ekonomi dan Ketenagakerjaan","satuan":"Persen (%)"},
 }
 
+# Palet kontras tinggi agar tetap jelas saat diproyeksikan di ruang kelas/rapat.
 C = {
-    "navy":"#164B78","blue":"#1976D2","sky":"#42A5F5",
-    "pale":"#DCEEFF","bg":"#EAF4FF","text":"#24445E",
-    "muted":"#58738E","low":"#42A5F5","mid":"#E8A83E",
-    "high":"#164B78","teal":"#159DAD","red":"#E16F78"
+    "navy":"#0B2E59",
+    "blue":"#005BBB",
+    "sky":"#1687E8",
+    "pale":"#D7E9FA",
+    "bg":"#EAF3FC",
+    "text":"#142F4D",
+    "muted":"#405A75",
+    "low":"#1687E8",
+    "mid":"#E69A00",
+    "high":"#123B68",
+    "teal":"#008C95",
+    "red":"#D9364F"
 }
-CAT_COLORS = {"Rendah":C["low"],"Sedang":C["mid"],"Tinggi":C["high"],"Tidak tersedia":"#AAB7C4"}
+CAT_COLORS = {"Rendah":C["low"],"Sedang":C["mid"],"Tinggi":C["high"],"Tidak tersedia":"#718096"}
 
 st.markdown(f"""
 <style>
 .stApp {{background:{C['bg']};}}
 .block-container {{max-width:1500px;padding-top:1.3rem;padding-bottom:2rem;}}
 h1,h2,h3,p,label {{color:{C['navy']};}}
+[data-testid="stDataFrame"] {{border:1px solid #AFC6DE;border-radius:8px;}}
+[data-testid="stDataFrame"] * {{color:#142F4D;}}
+.stCaption, [data-testid="stCaptionContainer"] {{color:#405A75 !important;}}
 div[data-testid="stMetric"] {{
  background:#fff;border:1px solid #CFE3F5;border-left:5px solid {C['blue']};
  border-radius:12px;padding:12px 13px;min-width:0;
@@ -364,7 +376,7 @@ if page == "Analisis Provinsi Sumatera Barat":
     trend_fig.add_trace(go.Scatter(
         x=trend_df["Tahun"], y=trend_df["Nilai"],
         mode="lines+markers+text", name="Nilai indikator",
-        line=dict(color=C["blue"], width=3),
+        line=dict(color=C["blue"], width=4),
         marker=dict(size=10, color=C["sky"], line=dict(width=1, color="white")),
         text=[fmt(v) for v in trend_df["Nilai"]],
         textposition="top center",
@@ -501,7 +513,7 @@ elif page=="Dashboard Indikator":
     else:
         trend=all_ind.groupby("Tahun",as_index=False).Nilai.mean()
         fig=px.line(trend,x="Tahun",y="Nilai",markers=True,text="Nilai")
-        fig.update_traces(line=dict(color=C["blue"],width=3),marker=dict(size=9,color=C["sky"]),textposition="top center")
+        fig.update_traces(line=dict(color=C["blue"],width=4),marker=dict(size=10,color=C["blue"],line=dict(width=1.5,color="white")),textposition="top center")
         fig.update_layout(template="plotly_white",height=430,xaxis_title="Tahun",yaxis_title=f"Rata-rata ({unit})",xaxis=dict(tickmode="array",tickvals=TAHUN))
     st.plotly_chart(fig,use_container_width=True)
     if chart_type == "Grafik Batang":
@@ -881,7 +893,7 @@ elif page=="Analisis Kabupaten/Kota":
         else: st.info("Nilai wilayah sama dengan rata-rata kabupaten/kota.")
         section("TREN INDIKATOR 2021–2025",meta["nama"])
         fig=px.line(one,x="Tahun",y="Nilai",markers=True,text="Nilai")
-        fig.update_traces(line=dict(color=C["blue"],width=3),marker=dict(size=10,color=C["sky"]),textposition="top center")
+        fig.update_traces(line=dict(color=C["blue"],width=4),marker=dict(size=11,color=C["blue"],line=dict(width=1.5,color="white")),textposition="top center")
         fig.update_layout(template="plotly_white",height=400,yaxis_title=f"Nilai ({meta['satuan']})",xaxis=dict(tickmode="array",tickvals=TAHUN))
         st.plotly_chart(fig,use_container_width=True)
         st.markdown("**Interpretasi tren wilayah:** " + interpret_trend(one.sort_values("Tahun").Nilai.values, one.sort_values("Tahun").Tahun.values, meta["satuan"], f"{meta['nama']} di {region}"))
@@ -955,7 +967,7 @@ else:
                     xnew=np.linspace(curve.X.min(),curve.X.max(),250)
                     # PCHIP mempertahankan bentuk dan sifat monotonik dari titik isotonic.
                     ynew=PchipInterpolator(curve.X,curve.Yfit)(xnew)
-                    fig.add_trace(go.Scatter(x=xnew,y=ynew,mode="lines",name="Kurva tren monotonik",line=dict(color=C["red"],width=4)))
+                    fig.add_trace(go.Scatter(x=xnew,y=ynew,mode="lines",name="Kurva tren monotonik",line=dict(color=C["red"],width=5)))
             fig.update_layout(template="plotly_white",height=600,xaxis_title=f"{mx['nama']} ({mx['satuan']})",yaxis_title=f"{my['nama']} ({my['satuan']})",legend=dict(orientation="h",y=1.08))
             st.plotly_chart(fig,use_container_width=True)
             trend_words = "cenderung meningkat" if rho > 0 else "cenderung menurun" if rho < 0 else "tidak menunjukkan arah monotonik"

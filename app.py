@@ -159,12 +159,40 @@ def load_data(path, file_mtime):
     data = pd.concat(parts,ignore_index=True)
     return data, intervals
 
+@st.cache_data(show_spinner="Membaca data agregat Provinsi Sumatera Barat...")
+def load_province_data(path, file_mtime):
+    """Membaca sheet pertama: Dataset Provinsi Sumatera Barat.
+    Data utama berada pada baris 5–18 Excel, kolom indikator dan tahun 2021–2025.
+    Statistik diturunkan ulang dari lima nilai tahunan agar transparan dan konsisten.
+    """
+    raw = pd.read_excel(path, sheet_name=0, header=None)
+    rows = raw.iloc[4:18, [1, 2, 3, 4, 5, 6, 7]].copy()
+    rows.columns = ["Kelompok", "Indikator", *TAHUN]
+    rows = rows.dropna(subset=["Indikator"]).copy()
+    rows["Kelompok"] = rows["Kelompok"].ffill()
+    rows["Indikator"] = rows["Indikator"].astype(str).str.strip()
+    for year in TAHUN:
+        rows[year] = pd.to_numeric(
+            rows[year].astype(str).str.replace(",", ".", regex=False),
+            errors="coerce"
+        )
+    rows = rows.dropna(subset=TAHUN, how="all")
+    if rows.empty:
+        raise ValueError("Sheet pertama tidak memuat data provinsi 2021–2025 pada posisi yang diharapkan.")
+    long = rows.melt(
+        id_vars=["Kelompok", "Indikator"], value_vars=TAHUN,
+        var_name="Tahun", value_name="Nilai"
+    ).dropna(subset=["Nilai"])
+    long["Tahun"] = long["Tahun"].astype(int)
+    return rows.reset_index(drop=True), long.reset_index(drop=True)
+
 if not os.path.exists(FILE_EXCEL):
     st.error(f"File **{FILE_EXCEL}** belum ditemukan. Unggah file Excel dengan nama persis sama ke repository GitHub, satu folder dengan app.py.")
     st.stop()
 
 try:
     data, INTERVAL = load_data(FILE_EXCEL, os.path.getmtime(FILE_EXCEL))
+    PROV_ROWS, PROV_LONG = load_province_data(FILE_EXCEL, os.path.getmtime(FILE_EXCEL))
 except Exception as e:
     st.error(f"Workbook gagal dibaca: {e}")
     st.stop()
@@ -184,17 +212,33 @@ st.markdown(f"""
 border-radius:16px;padding:24px 26px;margin-bottom:14px;">
 <div style="font-size:12px;letter-spacing:2px;font-weight:bold;color:#DCEEFF;">DASHBOARD STATISTIK DAN KEBIJAKAN PUBLIK</div>
 <div style="font-size:30px;font-weight:800;color:white;margin-top:7px;">PEMBANGUNAN WILAYAH SUMATERA BARAT</div>
-<div style="font-size:14px;color:white;margin-top:8px;">Analisis indikator kabupaten/kota periode 2021–2025</div>
+<div style="font-size:14px;color:white;margin-top:8px;">Analisis agregat provinsi dan indikator kabupaten/kota periode 2021–2025</div>
 </div>""",unsafe_allow_html=True)
 
 with st.sidebar:
     st.markdown("## Navigasi Dashboard")
-    page = st.radio("Pilih fitur",["Dashboard Indikator","Peta Tematik","Analisis Kabupaten/Kota","Korelasi Spearman"])
+    page = st.radio("Pilih fitur",["Analisis Provinsi Sumatera Barat","Dashboard Indikator","Peta Tematik","Analisis Kabupaten/Kota","Korelasi Spearman"])
     st.markdown("---")
     st.caption("Periode data: 2021–2025")
     st.caption(f"Cakupan: {len(REGIONS)} kabupaten/kota")
 
-# Shared indicator/year controls
+def interpret_trend(values, years, unit, indicator_name):
+    vals = pd.Series(values, index=years).dropna()
+    if len(vals) < 2:
+        return "Data belum cukup untuk membaca perubahan antarwaktu."
+    first_year, last_year = int(vals.index[0]), int(vals.index[-1])
+    first, last = float(vals.iloc[0]), float(vals.iloc[-1])
+    change = last - first
+    pct = (change / abs(first) * 100) if first != 0 else np.nan
+    direction = "meningkat" if change > 0 else "menurun" if change < 0 else "tidak berubah"
+    peak_year, low_year = int(vals.idxmax()), int(vals.idxmin())
+    pct_text = f" ({fmt(pct)}%)" if pd.notna(pct) else ""
+    return (f"Pada {indicator_name}, nilai {last_year} {direction} dari {fmt(first)} {unit} "
+            f"pada {first_year} menjadi {fmt(last)} {unit}, berubah {fmt(change)} {unit}{pct_text}. "
+            f"Nilai tertinggi dalam periode ini terjadi pada {peak_year} ({fmt(vals.max())} {unit}), "
+            f"sedangkan nilai terendah terjadi pada {low_year} ({fmt(vals.min())} {unit}). "
+            "Arah naik atau turun perlu ditafsirkan sesuai makna indikator; kenaikan tidak selalu berarti kondisi membaik.")
+
 def shared_filters(key=""):
     a,b=st.columns([3,1])
     with a:
@@ -204,9 +248,112 @@ def shared_filters(key=""):
     return code,year
 
 # ============================================================
+# 0. ANALISIS AGREGAT PROVINSI SUMATERA BARAT
+# ============================================================
+if page == "Analisis Provinsi Sumatera Barat":
+    section(
+        "ANALISIS PROVINSI SUMATERA BARAT",
+        "Analisis agregat tingkat provinsi berdasarkan sheet pertama workbook, khusus periode 2021–2025 (5 tahun). Data kabupaten/kota tidak digabungkan ke halaman ini."
+    )
+    st.info("Halaman ini menggunakan 14 indikator agregat Provinsi Sumatera Barat pada sheet pertama Excel. Setiap grafik dan tabel dilengkapi interpretasi otomatis agar pembaca memperoleh ringkasan temuan.")
+
+    group_options = ["Semua kelompok"] + list(dict.fromkeys(PROV_ROWS["Kelompok"].dropna().astype(str).tolist()))
+    selected_group = st.selectbox("Kelompok indikator", group_options, key="prov_group")
+    prov_view = PROV_ROWS.copy()
+    if selected_group != "Semua kelompok":
+        prov_view = prov_view[prov_view["Kelompok"] == selected_group].copy()
+    indicator_options = prov_view["Indikator"].tolist()
+    selected_indicator = st.selectbox("Pilih indikator untuk analisis terperinci", indicator_options, key="prov_indicator")
+    selected_row = prov_view.loc[prov_view["Indikator"] == selected_indicator].iloc[0]
+    vals = pd.Series({int(y): float(selected_row[y]) for y in TAHUN if pd.notna(selected_row[y])})
+    unit_lookup = {
+        "Indeks Pembangunan Manusia": "Indeks",
+        "Umur Harapan Hidup": "Tahun",
+        "Harapan Lama Sekolah": "Tahun",
+        "Rata-rata Lama Sekolah": "Tahun",
+        "Pengeluaran Riil per Kapita yang Disesuaikan": "Ribu rupiah/orang/tahun",
+        "Persentase Penduduk Miskin": "Persen (%)",
+        "Jumlah Penduduk Miskin": "Ribu jiwa",
+        "Garis Kemiskinan": "Rupiah/kapita/bulan",
+        "Indeks Kedalaman Kemiskinan": "Indeks",
+        "Indeks Keparahan Kemiskinan": "Indeks",
+        "Laju Pertumbuhan PDRB": "Persen (%)",
+        "PDRB per Kapita": "Ribu rupiah/kapita/tahun",
+        "Tingkat Pengangguran Terbuka": "Persen (%)",
+        "Tingkat Partisipasi Angkatan Kerja": "Persen (%)"
+    }
+    unit = next((u for k, u in unit_lookup.items() if k.lower() in selected_indicator.lower()), "Sesuai satuan pada workbook")
+    first_year, last_year = int(vals.index.min()), int(vals.index.max())
+    first_value, last_value = float(vals.iloc[0]), float(vals.iloc[-1])
+    change = last_value - first_value
+    pct_change = (change / abs(first_value) * 100) if first_value != 0 else np.nan
+    avg = vals.mean()
+    median = vals.median()
+    sd = vals.std(ddof=0)
+    cv = sd / abs(avg) * 100 if avg != 0 else np.nan
+
+    section("RINGKASAN UTAMA", f"{selected_indicator} | {first_year}–{last_year} | {unit}")
+    k = st.columns(5)
+    k[0].metric(f"Nilai {first_year}", fmt(first_value))
+    k[1].metric(f"Nilai {last_year}", fmt(last_value))
+    k[2].metric("Perubahan absolut", fmt(change), help="Nilai tahun akhir dikurangi nilai tahun awal.")
+    k[3].metric("Perubahan relatif", f"{fmt(pct_change)}%" if pd.notna(pct_change) else "—")
+    k[4].metric("Rata-rata 5 tahun", fmt(avg))
+    st.caption(f"Satuan seluruh nilai: {unit}. Statistik dihitung hanya dari lima observasi tahunan tingkat Provinsi Sumatera Barat.")
+
+    section("GRAFIK PERKEMBANGAN 2021–2025", "Pergerakan nilai agregat provinsi selama lima tahun.")
+    trend_df = pd.DataFrame({"Tahun": vals.index.astype(int), "Nilai": vals.values})
+    trend_fig = px.line(trend_df, x="Tahun", y="Nilai", markers=True, text="Nilai")
+    trend_fig.update_traces(line=dict(color=C["blue"], width=3), marker=dict(size=10, color=C["sky"]), texttemplate="%{text:,.2f}", textposition="top center")
+    trend_fig.update_layout(template="plotly_white", height=430, xaxis=dict(tickmode="array", tickvals=TAHUN, dtick=1), yaxis_title=f"Nilai ({unit})", xaxis_title="Tahun")
+    st.plotly_chart(trend_fig, use_container_width=True)
+    st.markdown("**Interpretasi grafik:** " + interpret_trend(vals.values, vals.index, unit, selected_indicator))
+
+    section("PERUBAHAN ANTAR TAHUN", "Selisih nilai setiap tahun dibandingkan tahun sebelumnya; nilai positif berarti bertambah dan nilai negatif berarti berkurang.")
+    delta_df = trend_df.copy()
+    delta_df["Perubahan"] = delta_df["Nilai"].diff()
+    delta_df = delta_df.dropna()
+    delta_fig = px.bar(delta_df, x="Tahun", y="Perubahan", text="Perubahan", color="Perubahan", color_continuous_scale=[C["red"], "#EAF4FF", C["teal"]])
+    delta_fig.update_traces(texttemplate="%{text:,.2f}", textposition="outside")
+    delta_fig.update_layout(template="plotly_white", height=360, showlegend=False, coloraxis_showscale=False, xaxis=dict(tickmode="array", tickvals=TAHUN[1:], dtick=1), yaxis_title=f"Perubahan ({unit})", xaxis_title="Tahun akhir interval")
+    st.plotly_chart(delta_fig, use_container_width=True)
+    if not delta_df.empty:
+        best = delta_df.loc[delta_df["Perubahan"].idxmax()]
+        worst = delta_df.loc[delta_df["Perubahan"].idxmin()]
+        st.markdown(f"**Interpretasi perubahan:** Perubahan tahunan terbesar terjadi pada interval menuju {int(best['Tahun'])} sebesar {fmt(best['Perubahan'])} {unit}; perubahan terkecil terjadi pada interval menuju {int(worst['Tahun'])} sebesar {fmt(worst['Perubahan'])} {unit}. Besar perubahan ini menunjukkan dinamika tahunan, bukan penyebab perubahan.")
+
+    section("STATISTIK DESKRIPTIF LIMA TAHUN", "Ukuran ringkas dihitung dari lima nilai tahunan pada tingkat provinsi, bukan dari 19 kabupaten/kota.")
+    stat_rows = [
+        ("Jumlah observasi", len(vals), "tahun"), ("Jumlah nilai", vals.sum(), unit),
+        ("Mean", avg, unit), ("Median", median, unit), ("Minimum", vals.min(), unit),
+        ("Maksimum", vals.max(), unit), ("Rentang", vals.max()-vals.min(), unit),
+        ("Standar deviasi populasi", sd, unit), ("Koefisien variasi", cv, "%")
+    ]
+    st.dataframe(pd.DataFrame([{"Ukuran": a, "Nilai": b if isinstance(b, str) else fmt(b, 4), "Satuan": c} for a,b,c in stat_rows]), hide_index=True, use_container_width=True)
+    st.caption("Karena seluruh lima tahun yang diminta dianalisis, standar deviasi ditampilkan sebagai ukuran penyebaran populasi dari periode 2021–2025. CV = SD populasi ÷ |mean| × 100%.")
+    st.markdown(f"**Interpretasi statistik:** Rata-rata lima tahun sebesar {fmt(avg)} {unit}, dengan median {fmt(median)} {unit}. Rentang antara nilai minimum dan maksimum sebesar {fmt(vals.max()-vals.min())} {unit}; standar deviasi {fmt(sd)} {unit} menggambarkan variasi nilai antar tahun dalam periode pengamatan.")
+
+    section("TABEL DATA PROVINSI 2021–2025", "Seluruh indikator agregat yang tercantum pada sheet pertama workbook.")
+    all_table = prov_view[["Kelompok", "Indikator", *TAHUN]].copy()
+    for y in TAHUN:
+        all_table[y] = all_table[y].map(lambda x: fmt(x) if pd.notna(x) else "—")
+    st.dataframe(all_table.rename(columns={"Kelompok":"Kelompok indikator"}), hide_index=True, use_container_width=True)
+    st.markdown(f"**Interpretasi tabel:** Saat ini ditampilkan {len(prov_view)} indikator dari kelompok **{selected_group.lower() if selected_group != 'Semua kelompok' else 'pembangunan manusia, kemiskinan dan daya beli, serta ekonomi dan ketenagakerjaan'}**. Nilai disajikan per tahun agar perubahan setiap indikator dapat ditelusuri tanpa mencampur satuan yang berbeda.")
+
+    section("RINGKASAN PERUBAHAN SELURUH INDIKATOR", "Perubahan 2021 ke 2025 dihitung dari nilai awal dan akhir pada sheet pertama.")
+    summary_rows = []
+    for _, row in prov_view.iterrows():
+        a, b = row[2021], row[2025]
+        diff = float(b-a) if pd.notna(a) and pd.notna(b) else np.nan
+        rel = (diff / abs(float(a)) * 100) if pd.notna(diff) and float(a) != 0 else np.nan
+        summary_rows.append({"Kelompok":row["Kelompok"], "Indikator":row["Indikator"], "Nilai 2021":fmt(a), "Nilai 2025":fmt(b), "Perubahan absolut":fmt(diff), "Perubahan relatif":f"{fmt(rel)}%" if pd.notna(rel) else "—"})
+    st.dataframe(pd.DataFrame(summary_rows), hide_index=True, use_container_width=True)
+    st.caption("Catatan interpretasi: kenaikan indikator seperti IPM, UHH, atau pengeluaran memiliki makna berbeda dari kenaikan garis kemiskinan atau pengangguran. Karena itu perubahan ditampilkan secara deskriptif dan tidak otomatis diberi label baik/buruk.")
+
+# ============================================================
 # 1. DASHBOARD INDIKATOR
 # ============================================================
-if page=="Dashboard Indikator":
+elif page=="Dashboard Indikator":
     section("DASHBOARD INDIKATOR","Ringkasan, klasifikasi interval, grafik, peringkat wilayah, dan statistik deskriptif lengkap.")
     code,year=shared_filters("dash")
     chart_type=st.selectbox("Jenis visualisasi",["Grafik Batang","Histogram","Boxplot","Tren 2021–2025"],key="chart_dash")
@@ -231,13 +378,16 @@ if page=="Dashboard Indikator":
         fcat=px.bar(counts,x="Kategori",y="Jumlah wilayah",color="Kategori",text="Jumlah wilayah",color_discrete_map=CAT_COLORS)
         fcat.update_layout(template="plotly_white",height=320,showlegend=False)
         st.plotly_chart(fcat,use_container_width=True)
+        count_map = counts.set_index("Kategori")["Jumlah wilayah"].to_dict()
+        dominant = max(count_map, key=count_map.get) if count_map else "Tidak tersedia"
+        st.markdown(f"**Interpretasi klasifikasi:** Kategori terbanyak adalah **{dominant}** dengan {count_map.get(dominant, 0)} wilayah. Sebaran kategori memperlihatkan posisi relatif kabupaten/kota menurut batas interval pada workbook; kategori tinggi tidak selalu berarti lebih baik, khususnya untuk indikator kemiskinan atau pengangguran.")
     else: st.warning("Interval kategori tidak ditemukan pada sheet indikator ini.")
 
     section("VISUALISASI DATA",f"{meta['nama']} pada {year}; warna menunjukkan kategori interval.")
     if chart_type=="Grafik Batang":
         fig=px.bar(d.sort_values("Nilai"),x="Nilai",y="Wilayah",orientation="h",color="Kategori",text="Nilai",color_discrete_map=CAT_COLORS)
         fig.update_traces(texttemplate="%{text:.2f}",textposition="outside")
-        fig.update_layout(template="plotly_white",height=650,xaxis_title=f"Nilai ({unit})",yaxis_title="",xaxis=dict(dtick=1))
+        fig.update_layout(template="plotly_white",height=650,xaxis_title=f"Nilai ({unit})",yaxis_title="",xaxis=dict(nticks=8,automargin=True),margin=dict(l=15,r=55,t=30,b=45))
     elif chart_type=="Histogram":
         fig=px.histogram(d,x="Nilai",color="Kategori",nbins=10,color_discrete_map=CAT_COLORS)
         fig.add_vline(x=avg,line_dash="dash",line_color=C["red"],annotation_text="Rata-rata")
@@ -252,6 +402,15 @@ if page=="Dashboard Indikator":
         fig.update_traces(line=dict(color=C["blue"],width=3),marker=dict(size=9,color=C["sky"]),textposition="top center")
         fig.update_layout(template="plotly_white",height=430,xaxis_title="Tahun",yaxis_title=f"Rata-rata ({unit})",xaxis=dict(tickmode="array",tickvals=TAHUN))
     st.plotly_chart(fig,use_container_width=True)
+    if chart_type == "Grafik Batang":
+        st.markdown(f"**Interpretasi grafik batang:** Grafik membandingkan nilai {meta['nama'].lower()} antar {len(d)} kabupaten/kota pada {year}. Wilayah dengan batang terpanjang adalah **{hi}** ({fmt(v.max())} {unit}), sedangkan terpendek **{lo}** ({fmt(v.min())} {unit}). Jarak keduanya sebesar {fmt(v.max()-v.min())} {unit}.")
+    elif chart_type == "Histogram":
+        st.markdown(f"**Interpretasi histogram:** Sebagian besar nilai terkonsentrasi pada rentang sekitar {fmt(v.min())}–{fmt(v.max())} {unit}. Garis rata-rata ({fmt(avg)}) dan median ({fmt(med)}) membantu melihat pusat distribusi; jika keduanya berjauhan, distribusi dapat dipengaruhi nilai yang relatif ekstrem.")
+    elif chart_type == "Boxplot":
+        st.markdown(f"**Interpretasi boxplot:** Median berada pada {fmt(med)} {unit}; 50% nilai tengah berada antara Q1 {fmt(v.quantile(.25))} dan Q3 {fmt(v.quantile(.75))} {unit}. Titik-titik menunjukkan nilai masing-masing kabupaten/kota, sehingga variasi dan kemungkinan nilai ekstrem dapat dibandingkan.")
+    else:
+        trend_values = all_ind.groupby("Tahun").Nilai.mean().reindex(TAHUN).dropna()
+        st.markdown("**Interpretasi tren:** " + interpret_trend(trend_values.values, trend_values.index, unit, meta["nama"]))
 
     section("PERINGKAT KABUPATEN/KOTA",f"Urutan nilai tertinggi ke terendah | {year} | {unit}")
     rank=d[["Wilayah","Nilai","Kategori"]].copy().reset_index(drop=True)
@@ -259,6 +418,7 @@ if page=="Dashboard Indikator":
     rank.index.name="Peringkat"
     rank=rank.rename(columns={"Wilayah":"Kabupaten/Kota","Nilai":f"Nilai ({unit})"})
     st.dataframe(rank,use_container_width=True)
+    st.markdown(f"**Interpretasi peringkat:** {rank.iloc[0]['Kabupaten/Kota']} menempati urutan pertama dengan nilai {fmt(v.max())} {unit}, sedangkan {rank.iloc[-1]['Kabupaten/Kota']} berada pada urutan terakhir dengan nilai {fmt(v.min())} {unit}. Peringkat hanya menunjukkan posisi relatif untuk indikator dan tahun yang dipilih.")
 
     section("STATISTIK DESKRIPTIF LENGKAP","Perhitungan berdasarkan seluruh kabupaten/kota yang memiliki nilai pada tahun terpilih.")
     mode=v.mode()
@@ -278,6 +438,7 @@ if page=="Dashboard Indikator":
     ]
     st.dataframe(pd.DataFrame([{"Ukuran statistik":a,"Nilai":b if isinstance(b,str) else fmt(b,4),"Satuan":c} for a,b,c in desc]),hide_index=True,use_container_width=True)
     st.caption("Varians/SD sampel menggunakan pembagi N−1; populasi menggunakan pembagi N. CV = SD sampel ÷ mean × 100%.")
+    st.markdown(f"**Interpretasi statistik:** Sebanyak {len(v)} wilayah dianalisis. Nilai rata-rata {fmt(mean)} dan median {fmt(q2)} {unit}; rentang sebesar {fmt(v.max()-v.min())} {unit} menunjukkan selisih antara nilai tertinggi dan terendah. Koefisien variasi {fmt(cv)}% merangkum penyebaran relatif terhadap rata-rata. Ukuran ini bersifat deskriptif dan perlu dibaca sesuai karakter indikator.")
 
 # ============================================================
 # 2. PETA TEMATIK INTERAKTIF - PERBAIKAN BIG
@@ -575,6 +736,9 @@ elif page=="Peta Tematik":
                 hide_index=True,
                 use_container_width=True
             )
+            top_map = tabel_peta.iloc[0]
+            bottom_map = tabel_peta.iloc[-1]
+            st.markdown(f"**Interpretasi peta:** Pada {year}, nilai tertinggi terdapat di **{top_map['Kabupaten/Kota']}** ({fmt(top_map[f'Nilai ({unit})'])} {unit}) dan terendah di **{bottom_map['Kabupaten/Kota']}** ({fmt(bottom_map[f'Nilai ({unit})'])} {unit}). Warna menunjukkan kategori interval dari workbook, sehingga peta membantu melihat pola sebaran geografis, bukan menjelaskan penyebab perbedaan.")
 
         else:
 
@@ -650,6 +814,7 @@ elif page=="Analisis Kabupaten/Kota":
         fig.update_traces(line=dict(color=C["blue"],width=3),marker=dict(size=10,color=C["sky"]),textposition="top center")
         fig.update_layout(template="plotly_white",height=400,yaxis_title=f"Nilai ({meta['satuan']})",xaxis=dict(tickmode="array",tickvals=TAHUN))
         st.plotly_chart(fig,use_container_width=True)
+        st.markdown("**Interpretasi tren wilayah:** " + interpret_trend(one.sort_values("Tahun").Nilai.values, one.sort_values("Tahun").Tahun.values, meta["satuan"], f"{meta['nama']} di {region}"))
         if len(one)>=2:
             change=float(one.iloc[-1].Nilai-one.iloc[0].Nilai)
             st.metric("Perubahan 2021–2025",fmt(change),meta["satuan"])
@@ -662,6 +827,10 @@ elif page=="Analisis Kabupaten/Kota":
         val=float(sub.iloc[0].Nilai); mean=peer.Nilai.mean()
         rows.append({"Indikator":INDIKATOR[code]["nama"],"Nilai wilayah":fmt(val),"Rata-rata daerah":fmt(mean),"Kategori":category(val,INTERVAL.get(code,{})),"Selisih dari rata-rata":fmt(val-mean),"Satuan":INDIKATOR[code]["satuan"]})
     st.dataframe(pd.DataFrame(rows),hide_index=True,use_container_width=True)
+    if rows:
+        above = sum(1 for item in rows if float(item["Selisih dari rata-rata"].replace(".", "").replace(",", ".")) > 0)
+        below = sum(1 for item in rows if float(item["Selisih dari rata-rata"].replace(".", "").replace(",", ".")) < 0)
+        st.markdown(f"**Interpretasi ringkasan wilayah:** Pada {year}, tabel menampilkan {len(rows)} indikator untuk {region}. Perbandingan nilai dengan rata-rata daerah disajikan per indikator dan satuan masing-masing; jumlah indikator di atas rata-rata: {above}, sedangkan di bawah rata-rata: {below}. Perbedaan arah tersebut tidak otomatis berarti kinerja lebih baik atau lebih buruk karena makna indikator berbeda.")
     section("STATISTIK DESKRIPTIF WILAYAH","Statistik dihitung dari seluruh nilai indikator yang tersedia untuk wilayah terpilih, bukan gabungan satuan.")
     # Statistics by indicator across years, not mixing units
     desc_rows=[]
@@ -719,12 +888,15 @@ else:
                     fig.add_trace(go.Scatter(x=xnew,y=ynew,mode="lines",name="Kurva tren monotonik",line=dict(color=C["red"],width=4)))
             fig.update_layout(template="plotly_white",height=600,xaxis_title=f"{mx['nama']} ({mx['satuan']})",yaxis_title=f"{my['nama']} ({my['satuan']})",legend=dict(orientation="h",y=1.08))
             st.plotly_chart(fig,use_container_width=True)
+            trend_words = "cenderung meningkat" if rho > 0 else "cenderung menurun" if rho < 0 else "tidak menunjukkan arah monotonik"
+            st.markdown(f"**Interpretasi diagram pencar:** Titik-titik mewakili {n} kabupaten/kota. Secara umum, ketika **{mx['nama']}** meningkat, **{my['nama']}** {trend_words} (rho = {fmt(rho,4)}). Pola ini menggambarkan keterkaitan peringkat pada tahun {year}; titik yang menyebar jauh dari pola umum menunjukkan variasi antarwilayah. Hubungan ini tidak membuktikan sebab-akibat.")
             section("DATA PASANGAN DAN PERINGKAT","Peringkat dihitung dengan metode average agar nilai yang sama (ties) memperoleh peringkat rata-rata.")
             pair["Peringkat X"]=pair.X.rank(method="average")
             pair["Peringkat Y"]=pair.Y.rank(method="average")
             pair["Selisih peringkat"]=pair["Peringkat X"]-pair["Peringkat Y"]
             pair["Kuadrat selisih peringkat"]=pair["Selisih peringkat"]**2
             st.dataframe(pair.rename(columns={"Wilayah":"Kabupaten/Kota"}),hide_index=True,use_container_width=True)
+            st.markdown("**Interpretasi tabel peringkat:** Tabel memperlihatkan nilai X dan Y, peringkat masing-masing wilayah, serta selisih peringkat. Selisih kecil menunjukkan posisi relatif yang mirip pada kedua indikator, sedangkan selisih besar menunjukkan perbedaan posisi peringkat. Nilai seri menggunakan peringkat rata-rata (average rank).")
             st.caption("Koefisien dan p-value dihitung menggunakan scipy.stats.spearmanr. Kurva isotonic/PCHIP hanya membantu memvisualisasikan pola monotonik.")
 
 st.markdown("---")

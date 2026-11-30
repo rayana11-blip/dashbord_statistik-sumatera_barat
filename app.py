@@ -217,7 +217,7 @@ border-radius:16px;padding:24px 26px;margin-bottom:14px;">
 
 with st.sidebar:
     st.markdown("## Navigasi Dashboard")
-    page = st.radio("Pilih fitur",["Analisis Provinsi Sumatera Barat","Dashboard Indikator","Peta Tematik","Analisis Kabupaten/Kota","Korelasi Spearman"])
+    page = st.radio("Pilih fitur",["Dashboard Indikator","Analisis Provinsi Sumatera Barat","Peta Tematik","Analisis Kabupaten/Kota","Korelasi Spearman"])
     st.markdown("---")
     st.caption("Periode data: 2021–2025")
     st.caption(f"Cakupan: {len(REGIONS)} kabupaten/kota")
@@ -301,26 +301,60 @@ if page == "Analisis Provinsi Sumatera Barat":
     k[4].metric("Rata-rata 5 tahun", fmt(avg))
     st.caption(f"Satuan seluruh nilai: {unit}. Statistik dihitung hanya dari lima observasi tahunan tingkat Provinsi Sumatera Barat.")
 
-    section("GRAFIK PERKEMBANGAN 2021–2025", "Pergerakan nilai agregat provinsi selama lima tahun.")
+    section("GRAFIK TREN DAN PERSENTASE PERUBAHAN 2021–2025", "Grafik garis menampilkan nilai indikator setiap tahun. Label persentase di antara titik menunjukkan perubahan relatif dibandingkan tahun sebelumnya.")
     trend_df = pd.DataFrame({"Tahun": vals.index.astype(int), "Nilai": vals.values})
-    trend_fig = px.line(trend_df, x="Tahun", y="Nilai", markers=True, text="Nilai")
-    trend_fig.update_traces(line=dict(color=C["blue"], width=3), marker=dict(size=10, color=C["sky"]), texttemplate="%{text:,.2f}", textposition="top center")
-    trend_fig.update_layout(template="plotly_white", height=430, xaxis=dict(tickmode="array", tickvals=TAHUN, dtick=1), yaxis_title=f"Nilai ({unit})", xaxis_title="Tahun")
+    trend_fig = go.Figure()
+    trend_fig.add_trace(go.Scatter(
+        x=trend_df["Tahun"], y=trend_df["Nilai"],
+        mode="lines+markers+text", name="Nilai indikator",
+        line=dict(color=C["blue"], width=3),
+        marker=dict(size=10, color=C["sky"], line=dict(width=1, color="white")),
+        text=[fmt(v) for v in trend_df["Nilai"]],
+        textposition="top center",
+        hovertemplate="Tahun: %{x}<br>Nilai: %{y:,.3f}<extra></extra>"
+    ))
+
+    # Persentase perubahan relatif pada setiap interval tahun-ke-tahun.
+    for i in range(1, len(trend_df)):
+        prev_year = int(trend_df.iloc[i-1]["Tahun"])
+        curr_year = int(trend_df.iloc[i]["Tahun"])
+        prev_value = float(trend_df.iloc[i-1]["Nilai"])
+        curr_value = float(trend_df.iloc[i]["Nilai"])
+        pct_interval = ((curr_value - prev_value) / abs(prev_value) * 100) if prev_value != 0 else np.nan
+        if pd.notna(pct_interval):
+            midpoint_y = (prev_value + curr_value) / 2
+            label = f"{pct_interval:+.2f}%".replace(".", ",")
+            trend_fig.add_annotation(
+                x=(prev_year + curr_year) / 2, y=midpoint_y,
+                text=label, showarrow=False,
+                font=dict(size=12, color=C["navy"]),
+                bgcolor="white", bordercolor=C["pale"], borderwidth=1,
+                borderpad=4, yshift=15
+            )
+
+    trend_fig.update_layout(
+        template="plotly_white", height=470,
+        xaxis=dict(tickmode="array", tickvals=TAHUN, ticktext=[str(y) for y in TAHUN], range=[2020.6, 2025.4], dtick=1),
+        yaxis_title=f"Nilai ({unit})", xaxis_title="Tahun",
+        margin=dict(t=55, b=55, l=55, r=25),
+        hovermode="x unified", showlegend=False
+    )
     st.plotly_chart(trend_fig, use_container_width=True)
+    st.caption("Angka di dekat titik adalah nilai indikator. Persentase di antara titik adalah perubahan relatif: ((nilai tahun sekarang − nilai tahun sebelumnya) ÷ |nilai tahun sebelumnya|) × 100%. Tahun 2021 menjadi tahun dasar sehingga belum memiliki persentase perubahan dari tahun sebelumnya.")
     st.markdown("**Interpretasi grafik:** " + interpret_trend(vals.values, vals.index, unit, selected_indicator))
 
-    section("PERUBAHAN ANTAR TAHUN", "Selisih nilai setiap tahun dibandingkan tahun sebelumnya; nilai positif berarti bertambah dan nilai negatif berarti berkurang.")
-    delta_df = trend_df.copy()
-    delta_df["Perubahan"] = delta_df["Nilai"].diff()
-    delta_df = delta_df.dropna()
-    delta_fig = px.bar(delta_df, x="Tahun", y="Perubahan", text="Perubahan", color="Perubahan", color_continuous_scale=[C["red"], "#EAF4FF", C["teal"]])
-    delta_fig.update_traces(texttemplate="%{text:,.2f}", textposition="outside")
-    delta_fig.update_layout(template="plotly_white", height=360, showlegend=False, coloraxis_showscale=False, xaxis=dict(tickmode="array", tickvals=TAHUN[1:], dtick=1), yaxis_title=f"Perubahan ({unit})", xaxis_title="Tahun akhir interval")
-    st.plotly_chart(delta_fig, use_container_width=True)
-    if not delta_df.empty:
-        best = delta_df.loc[delta_df["Perubahan"].idxmax()]
-        worst = delta_df.loc[delta_df["Perubahan"].idxmin()]
-        st.markdown(f"**Interpretasi perubahan:** Perubahan tahunan terbesar terjadi pada interval menuju {int(best['Tahun'])} sebesar {fmt(best['Perubahan'])} {unit}; perubahan terkecil terjadi pada interval menuju {int(worst['Tahun'])} sebesar {fmt(worst['Perubahan'])} {unit}. Besar perubahan ini menunjukkan dinamika tahunan, bukan penyebab perubahan.")
+    if len(trend_df) >= 2:
+        annual_changes = []
+        for i in range(1, len(trend_df)):
+            a = float(trend_df.iloc[i-1]["Nilai"])
+            b = float(trend_df.iloc[i]["Nilai"])
+            pct = ((b-a) / abs(a) * 100) if a != 0 else np.nan
+            annual_changes.append((int(trend_df.iloc[i]["Tahun"]), b-a, pct))
+        valid_changes = [x for x in annual_changes if pd.notna(x[2])]
+        if valid_changes:
+            fastest = max(valid_changes, key=lambda x: x[2])
+            slowest = min(valid_changes, key=lambda x: x[2])
+            st.markdown(f"**Ringkasan perubahan tahunan:** Persentase kenaikan terbesar terjadi pada interval menuju {fastest[0]} ({fastest[2]:+.2f}%), sedangkan perubahan relatif terendah terjadi pada interval menuju {slowest[0]} ({slowest[2]:+.2f}%). Persentase ini menunjukkan perubahan dari tahun sebelumnya, bukan penyebab perubahan.")
 
     section("STATISTIK DESKRIPTIF LIMA TAHUN", "Ukuran ringkas dihitung dari lima nilai tahunan pada tingkat provinsi, bukan dari 19 kabupaten/kota.")
     stat_rows = [

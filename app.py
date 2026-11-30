@@ -63,7 +63,20 @@ st.markdown(f"""
 h1,h2,h3,p,label {{color:{C['navy']};}}
 div[data-testid="stMetric"] {{
  background:#fff;border:1px solid #CFE3F5;border-left:5px solid {C['blue']};
- border-radius:12px;padding:13px 15px;
+ border-radius:12px;padding:12px 13px;min-width:0;
+}}
+div[data-testid="stMetricLabel"] {{
+ font-size:0.88rem !important;line-height:1.2 !important;
+ white-space:normal !important;overflow-wrap:anywhere !important;
+}}
+div[data-testid="stMetricValue"] {{
+ font-size:clamp(1.35rem, 1.8vw, 1.85rem) !important;
+ line-height:1.15 !important;white-space:normal !important;
+ overflow-wrap:anywhere !important;
+}}
+div[data-testid="stMetricValue"] > div {{
+ font-size:inherit !important;line-height:inherit !important;
+ white-space:normal !important;overflow-wrap:anywhere !important;
 }}
 section[data-testid="stSidebar"] {{background:#fff;}}
 </style>
@@ -407,7 +420,18 @@ if page == "Analisis Provinsi Sumatera Barat":
         ("Maksimum", vals.max(), unit), ("Rentang", vals.max()-vals.min(), unit),
         ("Standar deviasi populasi", sd, unit), ("Koefisien variasi", cv, "%")
     ]
-    st.dataframe(pd.DataFrame([{"Ukuran": a, "Nilai": b if isinstance(b, str) else fmt(b, 4), "Satuan": c} for a,b,c in stat_rows]), hide_index=True, use_container_width=True)
+    st.dataframe(
+        pd.DataFrame([
+            {
+                "Ukuran": a,
+                "Nilai": str(int(b)) if a == "Jumlah observasi" else (b if isinstance(b, str) else fmt(b, 4)),
+                "Satuan": c
+            }
+            for a, b, c in stat_rows
+        ]),
+        hide_index=True,
+        use_container_width=True
+    )
     st.caption("Karena seluruh lima tahun yang diminta dianalisis, standar deviasi ditampilkan sebagai ukuran penyebaran populasi dari periode 2021–2025. CV = SD populasi ÷ |mean| × 100%.")
     st.markdown(f"**Interpretasi statistik:** Rata-rata lima tahun sebesar {fmt(avg)} {unit}, dengan median {fmt(median)} {unit}. Rentang antara nilai minimum dan maksimum sebesar {fmt(vals.max()-vals.min())} {unit}; standar deviasi {fmt(sd)} {unit} menggambarkan variasi nilai antar tahun dalam periode pengamatan.")
 

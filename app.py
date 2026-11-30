@@ -112,7 +112,7 @@ def read_interval(path, sheet):
         pass
     return {}
 
-@st.cache_data(show_spinner="Membaca workbook dan menyiapkan data...")
+@st.cache_data(show_spinner="Menyiapkan data...")
 def load_data(path, file_mtime):
     if not os.path.exists(path):
         raise FileNotFoundError(f"File tidak ditemukan: {path}")
@@ -178,7 +178,7 @@ def load_province_data(path, file_mtime):
         )
     rows = rows.dropna(subset=TAHUN, how="all")
     if rows.empty:
-        raise ValueError("Sheet pertama tidak memuat data provinsi 2021–2025 pada posisi yang diharapkan.")
+        raise ValueError("Data agregat Provinsi Sumatera Barat untuk periode 2021–2025 tidak ditemukan pada format yang diharapkan.")
     long = rows.melt(
         id_vars=["Kelompok", "Indikator"], value_vars=TAHUN,
         var_name="Tahun", value_name="Nilai"
@@ -187,14 +187,14 @@ def load_province_data(path, file_mtime):
     return rows.reset_index(drop=True), long.reset_index(drop=True)
 
 if not os.path.exists(FILE_EXCEL):
-    st.error(f"File **{FILE_EXCEL}** belum ditemukan. Unggah file Excel dengan nama persis sama ke repository GitHub, satu folder dengan app.py.")
+    st.error(f"File data **{FILE_EXCEL}** belum ditemukan. Pastikan file tersedia di repository GitHub dalam folder yang sama dengan app.py.")
     st.stop()
 
 try:
     data, INTERVAL = load_data(FILE_EXCEL, os.path.getmtime(FILE_EXCEL))
     PROV_ROWS, PROV_LONG = load_province_data(FILE_EXCEL, os.path.getmtime(FILE_EXCEL))
 except Exception as e:
-    st.error(f"Workbook gagal dibaca: {e}")
+    st.error(f"Data tidak dapat diproses: {e}")
     st.stop()
 
 def category(value, bounds):
@@ -297,9 +297,9 @@ def shared_filters(key=""):
 if page == "Analisis Provinsi Sumatera Barat":
     section(
         "ANALISIS PROVINSI SUMATERA BARAT",
-        "Analisis agregat tingkat provinsi berdasarkan sheet pertama workbook, khusus periode 2021–2025 (5 tahun). Data kabupaten/kota tidak digabungkan ke halaman ini."
+        "Gambaran perkembangan 14 indikator Provinsi Sumatera Barat selama 2021–2025."
     )
-    st.info("Halaman ini menggunakan 14 indikator agregat Provinsi Sumatera Barat pada sheet pertama Excel. Setiap grafik dan tabel dilengkapi interpretasi otomatis agar pembaca memperoleh ringkasan temuan.")
+    st.info("Halaman ini menyajikan perkembangan indikator tingkat Provinsi Sumatera Barat selama lima tahun, dilengkapi grafik, statistik ringkas, dan interpretasi untuk membantu memahami perubahan yang terjadi.")
 
     group_options = ["Semua kelompok"] + list(dict.fromkeys(PROV_ROWS["Kelompok"].dropna().astype(str).tolist()))
     selected_group = st.selectbox("Kelompok indikator", group_options, key="prov_group")
@@ -326,7 +326,7 @@ if page == "Analisis Provinsi Sumatera Barat":
         "Tingkat Pengangguran Terbuka": "Persen (%)",
         "Tingkat Partisipasi Angkatan Kerja": "Persen (%)"
     }
-    unit = next((u for k, u in unit_lookup.items() if k.lower() in selected_indicator.lower()), "Sesuai satuan pada workbook")
+    unit = next((u for k, u in unit_lookup.items() if k.lower() in selected_indicator.lower()), "Sesuai satuan indikator")
     first_year, last_year = int(vals.index.min()), int(vals.index.max())
     first_value, last_value = float(vals.iloc[0]), float(vals.iloc[-1])
     change = last_value - first_value
@@ -411,14 +411,14 @@ if page == "Analisis Provinsi Sumatera Barat":
     st.caption("Karena seluruh lima tahun yang diminta dianalisis, standar deviasi ditampilkan sebagai ukuran penyebaran populasi dari periode 2021–2025. CV = SD populasi ÷ |mean| × 100%.")
     st.markdown(f"**Interpretasi statistik:** Rata-rata lima tahun sebesar {fmt(avg)} {unit}, dengan median {fmt(median)} {unit}. Rentang antara nilai minimum dan maksimum sebesar {fmt(vals.max()-vals.min())} {unit}; standar deviasi {fmt(sd)} {unit} menggambarkan variasi nilai antar tahun dalam periode pengamatan.")
 
-    section("TABEL DATA PROVINSI 2021–2025", "Seluruh indikator agregat yang tercantum pada sheet pertama workbook.")
+    section("TABEL DATA PROVINSI 2021–2025", "Nilai setiap indikator tingkat provinsi dari tahun ke tahun.")
     all_table = prov_view[["Kelompok", "Indikator", *TAHUN]].copy()
     for y in TAHUN:
         all_table[y] = all_table[y].map(lambda x: fmt(x) if pd.notna(x) else "—")
     st.dataframe(all_table.rename(columns={"Kelompok":"Kelompok indikator"}), hide_index=True, use_container_width=True)
     st.markdown(f"**Interpretasi tabel:** Saat ini ditampilkan {len(prov_view)} indikator dari kelompok **{selected_group.lower() if selected_group != 'Semua kelompok' else 'pembangunan manusia, kemiskinan dan daya beli, serta ekonomi dan ketenagakerjaan'}**. Nilai disajikan per tahun agar perubahan setiap indikator dapat ditelusuri tanpa mencampur satuan yang berbeda.")
 
-    section("RINGKASAN PERUBAHAN SELURUH INDIKATOR", "Perubahan 2021 ke 2025 dihitung dari nilai awal dan akhir pada sheet pertama.")
+    section("RINGKASAN PERUBAHAN SELURUH INDIKATOR", "Perbandingan nilai awal dan akhir periode untuk setiap indikator.")
     summary_rows = []
     for _, row in prov_view.iterrows():
         a, b = row[2021], row[2025]
@@ -448,7 +448,7 @@ elif page=="Dashboard Indikator":
     hi=d.loc[d.Nilai.idxmax(),"Wilayah"]; lo=d.loc[d.Nilai.idxmin(),"Wilayah"]
     st.info(f"**Kelompok:** {meta['kelompok']}  \n**Nilai tertinggi:** {hi} ({fmt(v.max())} {unit})  \n**Nilai terendah:** {lo} ({fmt(v.min())} {unit})")
 
-    section("KLASIFIKASI INTERVAL","Batas Rendah, Sedang, dan Tinggi dibaca dari workbook; tidak dibuat ulang oleh aplikasi.")
+    section("KLASIFIKASI INTERVAL","Pengelompokan nilai kabupaten/kota ke dalam kategori rendah, sedang, dan tinggi.")
     bounds=INTERVAL.get(code,{})
     if bounds:
         st.dataframe(pd.DataFrame([{"Kategori":k,"Batas interval":f"{fmt(a)} – {fmt(b)} {unit}"} for k,(a,b) in bounds.items()]),hide_index=True,use_container_width=True)
@@ -458,7 +458,7 @@ elif page=="Dashboard Indikator":
         st.plotly_chart(fcat,use_container_width=True)
         count_map = counts.set_index("Kategori")["Jumlah wilayah"].to_dict()
         dominant = max(count_map, key=count_map.get) if count_map else "Tidak tersedia"
-        st.markdown(f"**Interpretasi klasifikasi:** Kategori terbanyak adalah **{dominant}** dengan {count_map.get(dominant, 0)} wilayah. Sebaran kategori memperlihatkan posisi relatif kabupaten/kota menurut batas interval pada workbook; kategori tinggi tidak selalu berarti lebih baik, khususnya untuk indikator kemiskinan atau pengangguran.")
+        st.markdown(f"**Interpretasi klasifikasi:** Kategori yang paling banyak ditempati adalah **{dominant}**, yaitu {count_map.get(dominant, 0)} kabupaten/kota. Kategori menunjukkan posisi nilai relatif terhadap rentang indikator. Untuk indikator seperti kemiskinan dan pengangguran, nilai atau kategori yang lebih tinggi tidak selalu menunjukkan kondisi yang lebih baik.")
     else: st.warning("Interval kategori tidak ditemukan pada sheet indikator ini.")
 
     section("VISUALISASI DATA",f"{meta['nama']} pada {year}; warna menunjukkan kategori interval.")
@@ -567,10 +567,6 @@ elif page=="Peta Tematik":
     with st.spinner("Memuat batas administrasi Sumatera Barat..."):
         try:
             geojson, sumber_peta = fetch_sumbar_geojson()
-            st.caption(
-                f"Sumber batas administrasi: {sumber_peta}. "
-                "Data GeoJSON yang berhasil dimuat disimpan dalam cache selama 24 jam."
-            )
         except Exception as e:
             error_message = str(e)
 
@@ -740,12 +736,6 @@ elif page=="Peta Tematik":
                 unsafe_allow_html=True
             )
 
-            st.success(
-                f"Peta berhasil dimuat. "
-                f"{len(features_cocok)} dari {len(d)} "
-                f"wilayah berhasil dicocokkan."
-            )
-
             # Tabel pendamping
             section(
                 "DATA WILAYAH PADA PETA",
@@ -780,14 +770,13 @@ elif page=="Peta Tematik":
             )
             top_map = tabel_peta.iloc[0]
             bottom_map = tabel_peta.iloc[-1]
-            st.markdown(f"**Interpretasi peta:** Pada {year}, nilai tertinggi terdapat di **{top_map['Kabupaten/Kota']}** ({fmt(top_map[f'Nilai ({unit})'])} {unit}) dan terendah di **{bottom_map['Kabupaten/Kota']}** ({fmt(bottom_map[f'Nilai ({unit})'])} {unit}). Warna menunjukkan kategori interval dari workbook, sehingga peta membantu melihat pola sebaran geografis, bukan menjelaskan penyebab perbedaan.")
+            st.markdown(f"**Interpretasi peta:** Pada {year}, nilai tertinggi terdapat di **{top_map['Kabupaten/Kota']}** ({fmt(top_map[f'Nilai ({unit})'])} {unit}), sedangkan nilai terendah terdapat di **{bottom_map['Kabupaten/Kota']}** ({fmt(bottom_map[f'Nilai ({unit})'])} {unit}). Perbedaan warna memperlihatkan persebaran kategori indikator antarwilayah.")
 
         else:
 
             st.warning(
-                "Batas wilayah berhasil diambil dari BIG, "
-                "tetapi nama kabupaten/kota belum berhasil "
-                "dicocokkan dengan workbook Excel."
+                "Sebagian wilayah belum dapat ditampilkan pada peta. "
+                "Rincian nilai setiap wilayah tetap dapat dilihat pada tabel berikut."
             )
 
             st.dataframe(
@@ -823,7 +812,7 @@ elif page=="Analisis Kabupaten/Kota":
     region=st.selectbox("Pilih kabupaten/kota",REGIONS)
     region_data=data[data.Wilayah==region].copy()
     st.markdown(f"### {region}")
-    st.caption("Profil indikator tersedia pada workbook untuk periode 2021–2025.")
+    st.caption("Perkembangan indikator ditampilkan untuk periode 2021–2025.")
     a,b=st.columns(2)
     with a:
         indicator=st.selectbox("Pilih indikator untuk melihat tren",CODES,format_func=lambda k:INDIKATOR[k]["nama"],key="profile_ind")

@@ -543,7 +543,22 @@ elif page=="Dashboard Indikator":
         ("Standar deviasi populasi",v.std(ddof=0),unit),("Koefisien variasi (CV)",cv,"%"),
         ("Skewness",v.skew(),"tanpa satuan"),("Kurtosis",v.kurt(),"tanpa satuan")
     ]
-    st.dataframe(pd.DataFrame([{"Ukuran statistik":a,"Nilai":b if isinstance(b,str) else fmt(b,4),"Satuan":c} for a,b,c in desc]),hide_index=True,use_container_width=True)
+    st.dataframe(
+        pd.DataFrame([
+            {
+                "Ukuran statistik": a,
+                "Nilai": (
+                    str(int(b)) if a == "Jumlah observasi (N)"
+                    else b if isinstance(b, str)
+                    else fmt(b, 4)
+                ),
+                "Satuan": c
+            }
+            for a, b, c in desc
+        ]),
+        hide_index=True,
+        use_container_width=True
+    )
     st.caption("Varians/SD sampel menggunakan pembagi N−1; populasi menggunakan pembagi N. CV = SD sampel ÷ mean × 100%.")
     st.markdown(f"**Interpretasi statistik:** Sebanyak {len(v)} wilayah dianalisis. Nilai rata-rata {fmt(mean)} dan median {fmt(q2)} {unit}; rentang sebesar {fmt(v.max()-v.min())} {unit} menunjukkan selisih antara nilai tertinggi dan terendah. Koefisien variasi {fmt(cv)}% merangkum penyebaran relatif terhadap rata-rata. Ukuran ini bersifat deskriptif dan perlu dibaca sesuai karakter indikator.")
 

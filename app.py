@@ -53,7 +53,7 @@ C = {
     "navy":"#0B2E59",
     "blue":"#005BBB",
     "sky":"#1687E8",
-    "pale":"#D7E9FA",
+    "pale":"#B8D4F0",
     "bg":"#EAF3FC",
     "text":"#142F4D",
     "muted":"#405A75",
@@ -100,10 +100,10 @@ def fmt(x, d=2):
 
 def section(title, subtitle=""):
     st.markdown(
-        f"""<div style="background:{C['pale']};border-left:5px solid {C['blue']};
-        border-radius:10px;padding:12px 16px;margin:18px 0 12px;">
-        <div style="font-size:18px;font-weight:750;color:{C['navy']}">{html.escape(title)}</div>
-        <div style="font-size:12px;color:{C['muted']};margin-top:4px">{html.escape(subtitle)}</div>
+        f"""<div style="background:{C['pale']};border-left:7px solid {C['blue']};
+        border-radius:10px;padding:13px 17px;margin:18px 0 12px;">
+        <div style="font-size:18px;font-weight:800;color:{C['navy']}">{html.escape(title)}</div>
+        <div style="font-size:13px;font-weight:600;color:#294B70;margin-top:5px">{html.escape(subtitle)}</div>
         </div>""", unsafe_allow_html=True
     )
 

@@ -239,6 +239,50 @@ def interpret_trend(values, years, unit, indicator_name):
             f"sedangkan nilai terendah terjadi pada {low_year} ({fmt(vals.min())} {unit}). "
             "Arah naik atau turun perlu ditafsirkan sesuai makna indikator; kenaikan tidak selalu berarti kondisi membaik.")
 
+@st.cache_data(ttl=86400, show_spinner=False)
+def fetch_sumbar_geojson():
+    """Ambil poligon Sumbar dari BIG; cache hasil sukses selama 24 jam."""
+    endpoints = [
+        (
+            "BIG RBI utama",
+            "https://geoservices.big.go.id/rbi/rest/services/"
+            "BATASWILAYAH/BATAS_KABKOTA_AR/MapServer/0/query",
+            {
+                "where": "UPPER(WADMPR) = 'SUMATERA BARAT'",
+                "outFields": "WADMKK,WADMPR,NAMOBJ,KDPBPS",
+                "returnGeometry": "true", "outSR": "4326", "f": "geojson"
+            }
+        ),
+        (
+            "BIG Satu Peta (cadangan)",
+            "https://kspservices.big.go.id/satupeta/rest/services/"
+            "RBI/Administrasi_AR_KabKota_50K/MapServer/0/query",
+            {
+                "where": "UPPER(WADMPR) = 'SUMATERA BARAT'",
+                "outFields": "WADMKK,WADMPR,NAMOBJ,KDPBPS,KDBBPS",
+                "returnGeometry": "true", "outSR": "4326", "f": "geojson"
+            }
+        )
+    ]
+    errors = []
+    for source_name, endpoint, params in endpoints:
+        try:
+            response = requests.get(
+                endpoint, params=params, timeout=45,
+                headers={"User-Agent": "Dashboard-Statistik-Sumbar/1.0"}
+            )
+            response.raise_for_status()
+            result = response.json()
+            if result.get("error"):
+                raise RuntimeError(str(result["error"]))
+            if not result.get("features"):
+                raise RuntimeError("Respons tidak berisi fitur GeoJSON.")
+            return result, source_name
+        except Exception as exc:
+            errors.append(f"{source_name}: {exc}")
+    raise RuntimeError("Semua sumber peta gagal. " + " | ".join(errors))
+
+
 def shared_filters(key=""):
     a,b=st.columns([3,1])
     with a:
@@ -518,57 +562,17 @@ elif page=="Peta Tematik":
 
     geojson = None
     error_message = None
+    sumber_peta = None
 
-    # Endpoint layer batas kabupaten/kota BIG
-    url = (
-        "https://geoservices.big.go.id/rbi/rest/services/"
-        "BATASWILAYAH/BATAS_KABKOTA_AR/MapServer/0/query"
-    )
-
-    # Hanya meminta wilayah Provinsi Sumatera Barat
-    params = {
-        "where": "UPPER(WADMPR) = 'SUMATERA BARAT'",
-        "outFields": "WADMKK,WADMPR,NAMOBJ,KDPBPS",
-        "returnGeometry": "true",
-        "outSR": "4326",
-        "f": "geojson"
-    }
-
-    with st.spinner(
-        "Mengambil batas administrasi Sumatera Barat dari BIG..."
-    ):
+    with st.spinner("Memuat batas administrasi Sumatera Barat..."):
         try:
-            response = requests.get(
-                url,
-                params=params,
-                timeout=60,
-                headers={"User-Agent": "Dashboard-Statistik-Sumbar"}
+            geojson, sumber_peta = fetch_sumbar_geojson()
+            st.caption(
+                f"Sumber batas administrasi: {sumber_peta}. "
+                "Data GeoJSON yang berhasil dimuat disimpan dalam cache selama 24 jam."
             )
-
-            response.raise_for_status()
-            result = response.json()
-
-            if result.get("error"):
-                error_message = str(result["error"])
-            elif result.get("features"):
-                geojson = result
-            else:
-                error_message = (
-                    "BIG merespons, tetapi tidak mengirimkan "
-                    "fitur batas wilayah Sumatera Barat."
-                )
-
-        except requests.exceptions.Timeout:
-            error_message = (
-                "Koneksi ke BIG mengalami timeout. "
-                "Silakan coba kembali beberapa saat lagi."
-            )
-
-        except requests.exceptions.RequestException as e:
-            error_message = f"Koneksi ke BIG gagal: {e}"
-
         except Exception as e:
-            error_message = f"Terjadi kesalahan: {e}"
+            error_message = str(e)
 
     if geojson is not None:
 

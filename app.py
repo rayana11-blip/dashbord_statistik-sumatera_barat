@@ -28,7 +28,7 @@ st.set_page_config(
     layout="wide"
 )
 
-FILE_EXCEL = "Excel Stat kebijakan publik new.xlsx"
+FILE_EXCEL = "Excel Stat kebijakan publik NEW FINAL.xlsx"
 TAHUN = [2021, 2022, 2023, 2024, 2025]
 
 INDIKATOR = {
@@ -447,12 +447,17 @@ elif page=="Dashboard Indikator":
         st.markdown("**Interpretasi tren:** " + interpret_trend(trend_values.values, trend_values.index, unit, meta["nama"]))
 
     section("PERINGKAT KABUPATEN/KOTA",f"Urutan nilai tertinggi ke terendah | {year} | {unit}")
-    rank=d[["Wilayah","Nilai","Kategori"]].copy().reset_index(drop=True)
-    rank.index=rank.index+1
-    rank.index.name="Peringkat"
+    rank=d[["Wilayah","Nilai","Kategori"]].copy()
+    rank["Peringkat"]=rank["Nilai"].rank(ascending=False,method="average")
+    rank=rank.sort_values(["Nilai","Wilayah"],ascending=[False,True])
     rank=rank.rename(columns={"Wilayah":"Kabupaten/Kota","Nilai":f"Nilai ({unit})"})
-    st.dataframe(rank,use_container_width=True)
-    st.markdown(f"**Interpretasi peringkat:** {rank.iloc[0]['Kabupaten/Kota']} menempati urutan pertama dengan nilai {fmt(v.max())} {unit}, sedangkan {rank.iloc[-1]['Kabupaten/Kota']} berada pada urutan terakhir dengan nilai {fmt(v.min())} {unit}. Peringkat hanya menunjukkan posisi relatif untuk indikator dan tahun yang dipilih.")
+    rank=rank[["Peringkat","Kabupaten/Kota",f"Nilai ({unit})","Kategori"]]
+    st.dataframe(rank,hide_index=True,use_container_width=True)
+    top_rank=rank["Peringkat"].min()
+    bottom_rank=rank["Peringkat"].max()
+    top_names=", ".join(rank.loc[rank["Peringkat"]==top_rank,"Kabupaten/Kota"].astype(str))
+    bottom_names=", ".join(rank.loc[rank["Peringkat"]==bottom_rank,"Kabupaten/Kota"].astype(str))
+    st.markdown(f"**Interpretasi peringkat:** Peringkat tertinggi ditempati {top_names} (peringkat {fmt(top_rank,1)}) dengan nilai maksimum {fmt(v.max())} {unit}. Peringkat terbawah ditempati {bottom_names} (peringkat {fmt(bottom_rank,1)}) dengan nilai minimum {fmt(v.min())} {unit}. Wilayah dengan nilai sama memperoleh peringkat rata-rata (*average rank*), sehingga peringkat dapat berupa desimal.")
 
     section("STATISTIK DESKRIPTIF LENGKAP","Perhitungan berdasarkan seluruh kabupaten/kota yang memiliki nilai pada tahun terpilih.")
     mode=v.mode()
@@ -602,10 +607,10 @@ elif page=="Peta Tematik":
             baris = cocok.iloc[0]
 
             # Menghitung peringkat wilayah
-            peringkat = int(
+            peringkat = float(
                 d["Nilai"].rank(
                     ascending=False,
-                    method="min"
+                    method="average"
                 )[cocok.index[0]]
             )
 
@@ -749,8 +754,7 @@ elif page=="Peta Tematik":
 
             tabel_peta["Peringkat"] = (
                 tabel_peta["Nilai"]
-                .rank(ascending=False, method="min")
-                .astype(int)
+                 .rank(ascending=False, method="average")
             )
 
             tabel_peta = tabel_peta.sort_values(
@@ -830,13 +834,13 @@ elif page=="Analisis Kabupaten/Kota":
         value=float(chosen.iloc[0].Nilai)
         avg=all_year.Nilai.mean()
         cat=category(value,INTERVAL.get(indicator,{}))
-        rank=int(all_year.Nilai.rank(ascending=False,method="min")[all_year.Wilayah==region].iloc[0])
+        rank=float(all_year.Nilai.rank(ascending=False,method="average")[all_year.Wilayah==region].iloc[0])
         k=st.columns(4)
         k[0].metric("Nilai wilayah",fmt(value))
         k[0].caption(f"Satuan: {meta['satuan']}")
         k[1].metric("Kategori",cat)
         jumlah_wilayah = all_year["Wilayah"].nunique()
-        k[2].metric("Peringkat",f"{rank} dari {jumlah_wilayah}")
+        k[2].metric("Peringkat",f"{fmt(rank,1)} dari {jumlah_wilayah}")
         k[3].metric("Rata-rata 19 wilayah",fmt(avg))
         k[3].caption(f"Satuan: {meta['satuan']}")
         diff=value-avg
@@ -924,9 +928,9 @@ else:
             st.plotly_chart(fig,use_container_width=True)
             trend_words = "cenderung meningkat" if rho > 0 else "cenderung menurun" if rho < 0 else "tidak menunjukkan arah monotonik"
             st.markdown(f"**Interpretasi diagram pencar:** Titik-titik mewakili {n} kabupaten/kota. Secara umum, ketika **{mx['nama']}** meningkat, **{my['nama']}** {trend_words} (rho = {fmt(rho,4)}). Pola ini menggambarkan keterkaitan peringkat pada tahun {year}; titik yang menyebar jauh dari pola umum menunjukkan variasi antarwilayah. Hubungan ini tidak membuktikan sebab-akibat.")
-            section("DATA PASANGAN DAN PERINGKAT","Peringkat dihitung dengan metode average agar nilai yang sama (ties) memperoleh peringkat rata-rata.")
-            pair["Peringkat X"]=pair.X.rank(method="average")
-            pair["Peringkat Y"]=pair.Y.rank(method="average")
+            section("DATA PASANGAN DAN PERINGKAT","Peringkat X dan Y dihitung dengan metode average. Nilai yang sama (ties) memperoleh rata-rata dari posisi peringkat yang ditempati.")
+            pair["Peringkat X"]=pair.X.rank(ascending=False,method="average")
+            pair["Peringkat Y"]=pair.Y.rank(ascending=False,method="average")
             pair["Selisih peringkat"]=pair["Peringkat X"]-pair["Peringkat Y"]
             pair["Kuadrat selisih peringkat"]=pair["Selisih peringkat"]**2
             st.dataframe(pair.rename(columns={"Wilayah":"Kabupaten/Kota"}),hide_index=True,use_container_width=True)

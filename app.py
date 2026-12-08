@@ -1144,7 +1144,7 @@ Ketiga dimensi memiliki bobot yang sama pada skor akhir (masing-masing sepertiga
         "Gunakan indikator dasar dan kondisi lokal untuk merancang intervensi yang lebih spesifik."
     ))
 
-    section("RUJUKAN POLICY BRIEF", "Ringkasan isu dan rekomendasi diambil dari dokumen policy brief yang disertakan.")
+    section("RUJUKAN DATA DAN REKOMENDASI KEBIJAKAN", "Data indikator bersumber dari publikasi dan tabel statistik resmi BPS; rekomendasi merupakan hasil interpretasi analitis atas data tersebut.")
     st.markdown("""
 **Judul:** *Mengurangi Ketimpangan dan Memperkuat Pemerataan Pembangunan di Provinsi Sumatera Barat*  
 **Policy Brief | Desember 2026**  
@@ -1181,10 +1181,19 @@ IPM, UHH, HLS, RLS, pengeluaran riil per kapita, persentase penduduk miskin, P1,
         "infrastruktur, akses layanan publik, dan kondisi lingkungan; data agregat kabupaten/kota tidak "
         "menggantikan verifikasi kondisi rumah tangga dan kondisi lokal."
     )
-    st.caption(
-        "Sumber scoring: DATASET & BERKAS ANALISIS KELOMPOK 7 YEAY.xlsx, sheet Hasil dan Peringkat. "
-        "Sumber rekomendasi: Policy Brief “Mengurangi Ketimpangan dan Memperkuat Pemerataan Pembangunan "
-        "di Provinsi Sumatera Barat”, Desember 2026. Sumber data dasar: BPS Provinsi Sumatera Barat."
+    st.markdown(
+        "**Sumber data:** Badan Pusat Statistik (BPS) Provinsi Sumatera Barat. "
+        "Data indikator diolah kembali untuk menyusun skor, peringkat prioritas, "
+        "visualisasi, dan interpretasi kebijakan. Bobot dan rumus scoring merupakan "
+        "metode analisis dashboard, bukan indikator atau peringkat resmi yang diterbitkan BPS."
+    )
+    st.markdown(
+        "**Referensi statistik BPS:** "
+        "[Provinsi Sumatera Barat Dalam Angka 2025](https://sumbar.bps.go.id/id/publication/2025/02/28/a757962d2ef9b6ce8943ed73/sumatera-barat-province-in-figures-2025.html) · "
+        "[Tabel IPM menurut Kabupaten/Kota](https://sumbar.bps.go.id/id/statistics-table/2/NzM4IzI%3D/-metode-baru--indikator-indeks-pembangunan-manusia--ipm--menurut-kabupaten-kota--uhh-hasil-long-form-sp2020-.html) · "
+        "[Persentase Penduduk Miskin menurut Kabupaten/Kota](https://sumbar.bps.go.id/id/statistics-table/2/MzQjMg%3D%3D/persenta) · "
+        "[Indeks Kedalaman Kemiskinan (P1)](https://sumbar.bps.go.id/id/statistics-table/2/MjA4IzI%3D/indeks-kedalaman-kemiskinan-p1-menurut-kabupaten-kota-di-sumatera-barat.html) · "
+        "[Indeks Keparahan Kemiskinan (P2)](https://sumbar.bps.go.id/id/statistics-table/2/MjA5IzI%3D/indeks-keparahan-kemiskinan-p2-menurut-kabupaten-kota-di-sumatera-barat-.html)."
     )
 
 # ============================================================

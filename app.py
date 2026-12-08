@@ -29,6 +29,7 @@ st.set_page_config(
 )
 
 FILE_EXCEL = "Excel Stat kebijakan publik NEW FINAL.xlsx"
+FILE_SCORING = "DATASET & BERKAS ANALISIS KELOMPOK 7 YEAY.xlsx"
 TAHUN = [2021, 2022, 2023, 2024, 2025]
 
 INDIKATOR = {
@@ -242,7 +243,7 @@ border-radius:16px;padding:24px 26px;margin-bottom:14px;">
 
 with st.sidebar:
     st.markdown("## Navigasi Dashboard")
-    page = st.radio("Pilih fitur",["Dashboard Indikator","Analisis Provinsi Sumatera Barat","Peta Tematik","Analisis Kabupaten/Kota","Korelasi Spearman"])
+    page = st.radio("Pilih fitur",["Dashboard Indikator","Analisis Provinsi Sumatera Barat","Peta Tematik","Analisis Kabupaten/Kota","Korelasi Spearman","Scoring & Policy Brief"])
     st.markdown("---")
     st.caption("Periode data: 2021–2025")
     st.caption(f"Cakupan: {len(REGIONS)} kabupaten/kota")
@@ -921,6 +922,270 @@ elif page=="Analisis Kabupaten/Kota":
         if vals.empty: continue
         desc_rows.append({"Indikator":INDIKATOR[code]["nama"],"Mean 2021–2025":fmt(vals.mean()),"Median":fmt(vals.median()),"Minimum":fmt(vals.min()),"Maksimum":fmt(vals.max()),"Perubahan awal-akhir":fmt(vals.iloc[-1]-vals.iloc[0]),"Satuan":INDIKATOR[code]["satuan"]})
     st.dataframe(pd.DataFrame(desc_rows),hide_index=True,use_container_width=True)
+
+# ============================================================
+# 5. SCORING PRIORITAS WILAYAH & RUJUKAN POLICY BRIEF
+# ============================================================
+elif page == "Scoring & Policy Brief":
+    section(
+        "SCORING PRIORITAS PEMBANGUNAN WILAYAH",
+        "Pemeringkatan relatif 19 kabupaten/kota berdasarkan 12 indikator selama 2021–2025."
+    )
+
+    if not os.path.exists(FILE_SCORING):
+        st.error(
+            f"File sumber scoring **{FILE_SCORING}** belum ditemukan. "
+            "Unggah file tersebut ke repository GitHub pada folder yang sama dengan app.py."
+        )
+        st.stop()
+
+    try:
+        score_df = pd.read_excel(FILE_SCORING, sheet_name="Hasil", header=3)
+        score_df.columns = [str(c).strip() for c in score_df.columns]
+        score_df = score_df.dropna(subset=["Kabupaten/Kota"]).copy()
+        score_df = score_df[score_df["Kabupaten/Kota"].astype(str).str.strip().ne("Kabupaten/Kota")]
+        score_df = score_df[score_df["Kabupaten/Kota"].astype(str).str.strip().ne("")]
+        numeric_cols = [
+            "Skor Pembangunan Manusia", "Skor Kemiskinan",
+            "Skor Ekonomi", "Skor Akhir", "Peringkat"
+        ]
+        for col in numeric_cols:
+            score_df[col] = pd.to_numeric(score_df[col], errors="coerce")
+        score_df = score_df.dropna(subset=["Skor Akhir", "Peringkat"])
+        score_df = score_df.sort_values(["Peringkat", "Kabupaten/Kota"]).reset_index(drop=True)
+    except Exception as exc:
+        st.error(f"Data scoring tidak dapat dibaca: {exc}")
+        st.stop()
+
+    st.info(
+        "Skor menunjukkan tingkat prioritas relatif. Semakin tinggi skor akhir, "
+        "semakin besar kebutuhan perhatian relatif suatu kabupaten/kota dibandingkan wilayah lain."
+    )
+
+    top5 = score_df.nsmallest(5, "Peringkat")
+    top1 = top5.iloc[0]
+    kpi = st.columns(4)
+    kpi[0].metric("Wilayah dianalisis", f"{len(score_df)}")
+    kpi[1].metric("Indikator scoring", "12")
+    kpi[2].metric("Periode", "2021–2025")
+    kpi[3].metric("Skor prioritas tertinggi", f"{top1['Skor Akhir']:.3f}".replace(".", ","), str(top1["Kabupaten/Kota"]))
+
+    section("LIMA WILAYAH DENGAN PRIORITAS TERTINGGI", "Urutan mengikuti skor akhir hasil pengolahan peringkat rata-rata 2021–2025.")
+    top_view = top5[[
+        "Peringkat", "Kabupaten/Kota", "Skor Pembangunan Manusia",
+        "Skor Kemiskinan", "Skor Ekonomi", "Skor Akhir"
+    ]].copy()
+    top_view.columns = [
+        "Peringkat", "Kabupaten/Kota", "Pembangunan manusia",
+        "Kemiskinan dan daya beli", "Ekonomi dan ketenagakerjaan", "Skor akhir"
+    ]
+    st.dataframe(top_view.style.format({
+        "Peringkat": "{:.0f}",
+        "Pembangunan manusia": "{:.3f}",
+        "Kemiskinan dan daya beli": "{:.3f}",
+        "Ekonomi dan ketenagakerjaan": "{:.3f}",
+        "Skor akhir": "{:.3f}"
+    }), hide_index=True, use_container_width=True)
+
+    fig_top = px.bar(
+        top5.sort_values("Skor Akhir", ascending=True),
+        x="Skor Akhir", y="Kabupaten/Kota", orientation="h",
+        text="Skor Akhir",
+        color="Skor Akhir",
+        color_continuous_scale=["#8DBCE8", "#005BBB", "#0B2E59"],
+        labels={"Skor Akhir": "Skor prioritas", "Kabupaten/Kota": ""}
+    )
+    fig_top.update_traces(texttemplate="%{text:.3f}", textposition="outside")
+    fig_top.update_layout(
+        template="plotly_white", height=390,
+        coloraxis_showscale=False,
+        xaxis_title="Skor akhir (semakin tinggi = prioritas relatif semakin tinggi)",
+        yaxis_title=""
+    )
+    st.plotly_chart(fig_top, use_container_width=True)
+    st.markdown(
+        f"**Interpretasi:** {top1['Kabupaten/Kota']} menempati peringkat pertama "
+        f"dengan skor {top1['Skor Akhir']:.3f}. Lima wilayah teratas adalah "
+        + ", ".join(top5["Kabupaten/Kota"].astype(str).tolist())
+        + ". Urutan ini menunjukkan prioritas relatif berdasarkan indikator dan bobot yang digunakan, "
+          "bukan penilaian mutlak atas seluruh aspek kesejahteraan."
+    )
+
+    section("PERINGKAT LENGKAP 19 KABUPATEN/KOTA", "Gunakan tabel ini untuk membandingkan skor tiap dimensi dan skor gabungan.")
+    all_view = score_df[[
+        "Peringkat", "Kabupaten/Kota", "Skor Pembangunan Manusia",
+        "Skor Kemiskinan", "Skor Ekonomi", "Skor Akhir"
+    ]].copy()
+    all_view.columns = [
+        "Peringkat", "Kabupaten/Kota", "Pembangunan manusia",
+        "Kemiskinan dan daya beli", "Ekonomi dan ketenagakerjaan", "Skor akhir"
+    ]
+    st.dataframe(all_view.style.format({
+        "Peringkat": "{:.1f}",
+        "Pembangunan manusia": "{:.3f}",
+        "Kemiskinan dan daya beli": "{:.3f}",
+        "Ekonomi dan ketenagakerjaan": "{:.3f}",
+        "Skor akhir": "{:.3f}"
+    }), hide_index=True, use_container_width=True)
+
+    section("METODOLOGI SCORING", "Metode disusun mengikuti lembar perhitungan pada berkas analisis kelompok.")
+    st.markdown("""
+**Tahap 1 — Menghitung peringkat setiap indikator**
+
+- Data mencakup 19 kabupaten/kota dan lima tahun (2021–2025).
+- Setiap indikator diperingkatkan per tahun.
+- Peringkat menggunakan metode *average rank*. Jika dua atau lebih wilayah memiliki nilai sama (*ties*), mereka memperoleh rata-rata posisi peringkat yang ditempati.
+- Arah peringkat disesuaikan dengan makna indikator agar peringkat lebih tinggi selalu menunjukkan kondisi yang lebih membutuhkan perhatian.
+
+**Tahap 2 — Menghitung rata-rata peringkat 2021–2025**
+
+Peringkat masing-masing kabupaten/kota pada setiap indikator dirata-ratakan selama lima tahun. Dengan demikian, skor tidak hanya bergantung pada kondisi satu tahun.
+
+**Tahap 3 — Menghitung skor dimensi**
+
+Skor dimensi merupakan gabungan berbobot dari indikator di dalam dimensi. Bobot indikator mengikuti lembar `Hasil` pada berkas analisis.
+""")
+
+    weights = pd.DataFrame([
+        ["Pembangunan manusia", "IPM", "70%"],
+        ["Pembangunan manusia", "UHH", "7,5%"],
+        ["Pembangunan manusia", "HLS", "7,5%"],
+        ["Pembangunan manusia", "RLS", "7,5%"],
+        ["Pembangunan manusia", "PRP", "7,5%"],
+        ["Kemiskinan dan daya beli", "PK", "70%"],
+        ["Kemiskinan dan daya beli", "P1", "15%"],
+        ["Kemiskinan dan daya beli", "P2", "15%"],
+        ["Ekonomi dan ketenagakerjaan", "Pertumbuhan PDRB ADHK", "35%"],
+        ["Ekonomi dan ketenagakerjaan", "TPT", "35%"],
+        ["Ekonomi dan ketenagakerjaan", "PDRB per Kapita ADHB", "15%"],
+        ["Ekonomi dan ketenagakerjaan", "TPAK", "15%"],
+    ], columns=["Dimensi", "Indikator", "Bobot dalam dimensi"])
+    st.dataframe(weights, hide_index=True, use_container_width=True)
+
+    st.markdown("""
+**Rumus skor dimensi:**
+
+- Pembangunan manusia = (IPM × 70%) + (UHH × 7,5%) + (HLS × 7,5%) + (RLS × 7,5%) + (PRP × 7,5%).
+- Kemiskinan dan daya beli = (PK × 70%) + (P1 × 15%) + (P2 × 15%).
+- Ekonomi dan ketenagakerjaan = (Pertumbuhan PDRB ADHK × 35%) + (TPT × 35%) + (PDRB per Kapita ADHB × 15%) + (TPAK × 15%).
+
+**Tahap 4 — Menghitung skor akhir**
+
+Skor akhir adalah rata-rata dari tiga skor dimensi:
+
+\\[
+\\text{Skor Akhir} = \\frac{\\text{Skor Pembangunan Manusia} + \\text{Skor Kemiskinan} + \\text{Skor Ekonomi}}{3}
+\\]
+
+Ketiga dimensi memiliki bobot yang sama pada skor akhir (masing-masing sepertiga). Wilayah diurutkan dari skor akhir tertinggi ke terendah; skor tertinggi menjadi prioritas relatif tertinggi.
+""")
+
+    section("ARAH PERINGKAT DAN PENANGANAN TIES", "Arah ranking dibuat konsisten: peringkat lebih besar berarti kondisi relatif lebih perlu diperhatikan.")
+    direction_df = pd.DataFrame([
+        ["IPM, UHH, HLS, RLS, PRP", "Nilai rendah mendapat peringkat lebih tinggi"],
+        ["PK, P1, P2", "Nilai tinggi mendapat peringkat lebih tinggi"],
+        ["Pertumbuhan PDRB ADHK, PDRB per Kapita ADHB, TPAK", "Nilai rendah mendapat peringkat lebih tinggi"],
+        ["TPT", "Nilai tinggi mendapat peringkat lebih tinggi"],
+    ], columns=["Indikator", "Aturan peringkat"])
+    st.dataframe(direction_df, hide_index=True, use_container_width=True)
+    st.caption(
+        "Contoh ties: bila dua wilayah menempati posisi peringkat 2 dan 3 dengan nilai sama, "
+        "keduanya memperoleh peringkat 2,5. Peringkat rata-rata dipertahankan dalam perhitungan skor."
+    )
+
+    section("ANALISIS PROFIL WILAYAH", "Pilih satu wilayah untuk melihat aspek yang paling membutuhkan perhatian.")
+    selected_region = st.selectbox(
+        "Pilih kabupaten/kota",
+        score_df["Kabupaten/Kota"].astype(str).tolist(),
+        index=0,
+        key="scoring_region"
+    )
+    selected = score_df[score_df["Kabupaten/Kota"].astype(str) == selected_region].iloc[0]
+    dim_scores = pd.DataFrame({
+        "Dimensi": ["Pembangunan manusia", "Kemiskinan dan daya beli", "Ekonomi dan ketenagakerjaan"],
+        "Skor": [
+            selected["Skor Pembangunan Manusia"],
+            selected["Skor Kemiskinan"],
+            selected["Skor Ekonomi"]
+        ]
+    }).sort_values("Skor", ascending=False)
+    c1, c2 = st.columns([1, 1.5])
+    with c1:
+        st.metric("Peringkat prioritas", f"{selected['Peringkat']:.1f} dari {len(score_df)}")
+        st.metric("Skor akhir", f"{selected['Skor Akhir']:.3f}".replace(".", ","))
+        leading_dimension = dim_scores.iloc[0]["Dimensi"]
+        st.markdown(f"**Dimensi dengan skor tertinggi:** {leading_dimension}.")
+        st.caption("Skor dimensi yang lebih tinggi menunjukkan aspek relatif yang lebih membutuhkan perhatian.")
+    with c2:
+        fig_dim = px.bar(
+            dim_scores.sort_values("Skor", ascending=True),
+            x="Skor", y="Dimensi", orientation="h", text="Skor",
+            color="Skor", color_continuous_scale=["#8DBCE8", "#005BBB", "#0B2E59"]
+        )
+        fig_dim.update_traces(texttemplate="%{text:.3f}", textposition="outside")
+        fig_dim.update_layout(
+            template="plotly_white", height=300, coloraxis_showscale=False,
+            xaxis_title="Skor dimensi", yaxis_title=""
+        )
+        st.plotly_chart(fig_dim, use_container_width=True)
+
+    profile_notes = {
+        "Kepulauan Mentawai": "Fokus utama pada pembangunan manusia dan kemiskinan. Policy brief menyoroti rendahnya RLS, UHH, dan pengeluaran riil per kapita serta tingginya persentase, kedalaman, dan keparahan kemiskinan.",
+        "Pasaman Barat": "Skor relatif tinggi pada ketiga dimensi. Wilayah ini memerlukan penanganan lintas sektor yang menggabungkan layanan dasar, pengurangan kemiskinan, serta penguatan ekonomi dan kesempatan kerja.",
+        "Pasaman": "Dimensi pembangunan manusia menjadi perhatian utama. Penguatan akses pendidikan dan kesehatan menjadi arah intervensi yang relevan.",
+        "Pesisir Selatan": "Kemiskinan dan daya beli menjadi perhatian utama. Kebijakan dapat menggabungkan perlindungan sosial dengan pemberdayaan ekonomi lokal dan akses pasar.",
+        "Solok": "Kemiskinan dan daya beli menjadi perhatian utama, disertai kebutuhan memperkuat layanan dasar dan pembangunan manusia.",
+        "Padang Pariaman": "Perhatian relatif pada ekonomi dan ketenagakerjaan. Policy brief menyoroti pertumbuhan PDRB per kapita yang rendah dan perlunya penguatan ekonomi lokal serta kesempatan kerja.",
+        "Kota Padang": "Perlu perhatian khusus pada pengangguran terbuka. Policy brief mencatat TPT Kota Padang sebagai yang tertinggi, meskipun PDRB per kapitanya tinggi."
+    }
+    st.info(profile_notes.get(
+        selected_region,
+        f"Profil skor menunjukkan dimensi yang paling membutuhkan perhatian relatif adalah {leading_dimension}. "
+        "Gunakan indikator dasar dan kondisi lokal untuk merancang intervensi yang lebih spesifik."
+    ))
+
+    section("RUJUKAN POLICY BRIEF", "Ringkasan isu dan rekomendasi diambil dari dokumen policy brief yang disertakan.")
+    st.markdown("""
+**Judul:** *Mengurangi Ketimpangan dan Memperkuat Pemerataan Pembangunan di Provinsi Sumatera Barat*  
+**Policy Brief | Desember 2026**  
+**Ditujukan kepada:** Pemerintah Provinsi Sumatera Barat, Bappeda, dan perangkat daerah terkait.  
+**Basis analisis:** Data BPS, 19 kabupaten/kota, periode 2021–2025.
+
+### Temuan utama yang perlu diperhatikan
+- IPM provinsi meningkat dari 74,56 (2021) menjadi 77,27 (2025).
+- Persentase penduduk miskin provinsi turun dari 6,63% menjadi 5,35%.
+- TPT provinsi turun dari 6,52% menjadi 5,62%.
+- Kesenjangan IPM tahun 2025 antara Kota Padang (84,93) dan Kepulauan Mentawai (67,62) mencapai 17,31 poin.
+- Persentase penduduk miskin di Kepulauan Mentawai (13,22%) hampir lima kali Kota Sawahlunto (2,72%).
+- IPM berkorelasi negatif sangat kuat dengan persentase penduduk miskin (Spearman −0,814). Korelasi menunjukkan keterkaitan statistik, bukan sebab-akibat.
+
+### Empat opsi kebijakan
+1. **Penguatan layanan dasar dan pembangunan manusia:** pemerataan akses pendidikan, tenaga pendidik, tenaga kesehatan, dan layanan kesehatan dasar.
+2. **Pengentasan kemiskinan berbasis kondisi wilayah:** mempertimbangkan persentase, jumlah, kedalaman, dan keparahan kemiskinan serta menghubungkannya dengan pemberdayaan ekonomi.
+3. **Penguatan ekonomi lokal dan kesempatan kerja:** pengembangan potensi ekonomi lokal, pelatihan vokasi, dan kemitraan dengan dunia usaha.
+4. **Pemantauan pembangunan berbasis data:** memantau perubahan indikator dan posisi relatif kabupaten/kota secara berkala.
+
+### Rekomendasi pelaksanaan
+- **Jangka pendek (0–6 bulan):** pemetaan wilayah dan indikator prioritas, validasi data sasaran, serta penyusunan target program. Pihak terkait: Bappeda, BPS, dan perangkat daerah.
+- **Jangka menengah (6–18 bulan):** pelaksanaan layanan dasar, perlindungan sosial, pemberdayaan ekonomi, dan pelatihan kerja oleh pemerintah kabupaten/kota serta perangkat daerah teknis.
+- **Evaluasi tahunan:** memantau indikator, mengevaluasi program, dan menyesuaikan kebijakan serta anggaran. Keberhasilan juga dilihat dari menyempitnya kesenjangan antarwilayah.
+
+### Indikator pemantauan
+IPM, UHH, HLS, RLS, pengeluaran riil per kapita, persentase penduduk miskin, P1, P2, pertumbuhan ekonomi, PDRB per kapita, TPT, dan TPAK.
+""")
+
+    st.warning(
+        "Catatan interpretasi: skor prioritas bersifat relatif antarwilayah, bukan ukuran mutlak kesejahteraan. "
+        "Bobot merupakan pertimbangan analitis dalam berkas perhitungan, bukan hasil estimasi statistik. "
+        "Perubahan indikator atau bobot dapat mengubah urutan. Indikator yang tersedia juga belum mencakup "
+        "infrastruktur, akses layanan publik, dan kondisi lingkungan; data agregat kabupaten/kota tidak "
+        "menggantikan verifikasi kondisi rumah tangga dan kondisi lokal."
+    )
+    st.caption(
+        "Sumber scoring: DATASET & BERKAS ANALISIS KELOMPOK 7 YEAY.xlsx, sheet Hasil dan Peringkat. "
+        "Sumber rekomendasi: Policy Brief “Mengurangi Ketimpangan dan Memperkuat Pemerataan Pembangunan "
+        "di Provinsi Sumatera Barat”, Desember 2026. Sumber data dasar: BPS Provinsi Sumatera Barat."
+    )
 
 # ============================================================
 # 4. KORELASI SPEARMAN + KURVA MONOTONIK
